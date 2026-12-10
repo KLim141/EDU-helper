@@ -108,9 +108,9 @@ function recordFormula(latex: string, formulasAcc: string[]): string {
 function extractCleanTextAndFormulas(container: Element, formulasAcc: string[]): string {
   const clone = container.cloneNode(true) as Element;
 
-  // Remove our own widget and visually-hidden Moodle helper labels
+  // Remove visually-hidden Moodle helper labels
   clone
-    .querySelectorAll('.edu-helper-host, .accesshide, .sr-only, .visually-hidden')
+    .querySelectorAll('.accesshide, .sr-only, .visually-hidden')
     .forEach((el) => el.remove());
 
   // 1. MathJax v2: <script type="math/tex"> (or mode=display)
@@ -386,7 +386,6 @@ async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
     const imgs = container.querySelectorAll('img');
     for (const img of imgs) {
       if (!(img instanceof HTMLImageElement)) continue;
-      if (img.closest('.edu-helper-host')) continue;
       if (isDecorativeImage(img)) continue;
 
       const resolvedUrl = img.currentSrc || img.src;

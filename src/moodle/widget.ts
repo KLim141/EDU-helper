@@ -666,7 +666,7 @@ export function applyWidgetsVisibility(hidden: boolean): void {
   for (const entry of hostEntries) {
     if (hidden) {
       if (entry.host.parentNode) entry.host.remove();
-    } else if (!entry.host.parentNode) {
+    } else if (!entry.host.parentNode && entry.parent.isConnected) {
       const next =
         entry.next && entry.next.parentNode === entry.parent ? entry.next : null;
       entry.parent.insertBefore(entry.host, next);
@@ -677,8 +677,9 @@ export function applyWidgetsVisibility(hidden: boolean): void {
 /**
  * Mounts an isolated Shadow DOM EDU-helper widget below a Moodle `.que` question block.
  * Safe to call repeatedly on the same element (idempotent).
+ * When `hidden` is true, builds the widget detached from the DOM until shown via Alt+E.
  */
-export function mountQuestionWidget(queEl: HTMLElement): void {
+export function mountQuestionWidget(queEl: HTMLElement, hidden = false): void {
   if (mountedQuestions.has(queEl)) {
     return;
   }
@@ -694,15 +695,16 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
   if (formulation && formulation.parentElement) {
     parent = formulation.parentElement;
     next = formulation.nextSibling;
-    parent.insertBefore(host, next);
   } else if (content) {
     parent = content;
     next = null;
-    parent.appendChild(host);
   } else {
     parent = queEl;
     next = null;
-    parent.appendChild(host);
+  }
+
+  if (!hidden) {
+    parent.insertBefore(host, next);
   }
   hostEntries.push({ host, parent, next });
 

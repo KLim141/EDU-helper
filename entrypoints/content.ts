@@ -16,7 +16,7 @@ function mountAllQuestions(root: ParentNode = document, hidden = false): void {
   const questions = findQuestionElements(root);
   for (const queEl of questions) {
     if (isQuestionMounted(queEl)) continue;
-    mountQuestionWidget(queEl);
+    mountQuestionWidget(queEl, hidden);
   }
   if (hidden) {
     applyWidgetsVisibility(true);
@@ -30,7 +30,6 @@ function isRelevantMutation(mutations: MutationRecord[]): boolean {
     }
     for (const node of mutation.addedNodes) {
       if (!(node instanceof HTMLElement)) continue;
-      if (node.classList.contains('edu-helper-host')) continue;
       if (node.matches('.que') || node.querySelector('.que')) {
         return true;
       }
