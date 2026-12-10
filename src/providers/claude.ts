@@ -102,6 +102,7 @@ export async function askClaude(
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30000),
     });
   } catch (err) {
     const reason = err instanceof Error && err.message ? ` (${err.message})` : '';

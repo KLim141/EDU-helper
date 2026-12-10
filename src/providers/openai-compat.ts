@@ -139,6 +139,7 @@ export async function askOpenAiCompat(
         model,
         messages,
       }),
+      signal: AbortSignal.timeout(30000),
     });
   } catch (err) {
     const reason = err instanceof Error && err.message ? ` (${err.message})` : '';

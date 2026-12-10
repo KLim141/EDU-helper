@@ -551,6 +551,24 @@ function waitAnimationFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
+const SEND_TIMEOUT_MS = 60000;
+
+/** sendMessage без таймаута висит вечно, если фон не ответил — ограничиваем ожидание. */
+function sendWithTimeout<T>(message: unknown): Promise<T> {
+  return Promise.race([
+    browser.runtime.sendMessage(message) as Promise<T>,
+    new Promise<never>((_, reject) =>
+      window.setTimeout(
+        () =>
+          reject(
+            new Error('Фоновый сервис расширения не ответил за 60 секунд.'),
+          ),
+        SEND_TIMEOUT_MS,
+      ),
+    ),
+  ]);
+}
+
 function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -579,9 +597,7 @@ async function captureQuestionScreenshot(
     await waitAnimationFrame();
 
     const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
-    response = (await browser.runtime.sendMessage(msg)) as
-      | CaptureTabResponse
-      | undefined;
+    response = await sendWithTimeout<CaptureTabResponse | undefined>(msg);
   } finally {
     host.style.visibility = prevVisibility;
   }
@@ -817,9 +833,9 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
         },
       };
 
-      const response = (await browser.runtime.sendMessage(message)) as
-        | AskAiResponse
-        | undefined;
+      const response = await sendWithTimeout<AskAiResponse | undefined>(
+        message,
+      );
 
       if (!response) {
         renderErrorState(
@@ -963,9 +979,7 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
             followUpHistory: localTurns,
           },
         };
-        const res = (await browser.runtime.sendMessage(msg)) as
-          | AskAiResponse
-          | undefined;
+        const res = await sendWithTimeout<AskAiResponse | undefined>(msg);
 
         const aiBubble = document.createElement('div');
         aiBubble.className = 'eh-followup-msg eh-followup-msg-ai';

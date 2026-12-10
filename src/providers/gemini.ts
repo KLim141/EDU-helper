@@ -144,6 +144,7 @@ export async function askGemini(
           'Content-Type': 'application/json',
         },
         body: serializedBody,
+        signal: AbortSignal.timeout(30000),
       });
     } catch (err) {
       const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
