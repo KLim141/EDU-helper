@@ -120,23 +120,38 @@ export async function askGemini(
     };
   }
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
-    throw new Error(
-      `Не удалось подключиться к Gemini API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
-    );
+  const serializedBody = JSON.stringify(body);
+  let response: Response | null = null;
+  let rawText = '';
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: serializedBody,
+      });
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
+      throw new Error(
+        `Не удалось подключиться к Gemini API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
+      );
+    }
+
+    rawText = await response.text();
+    if (response.status === 503 && attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      continue;
+    }
+    break;
   }
 
-  const rawText = await response.text();
+  if (!response) {
+    throw new Error('Не удалось получить ответ от Gemini API.');
+  }
+
   if (!response.ok) {
     const detail = extractErrorDetail(rawText);
     throw new Error(

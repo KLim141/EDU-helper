@@ -361,6 +361,13 @@ const WIDGET_STYLES = `
   border-top: 1px solid #e5e7eb;
 }
 
+.eh-explain-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
 .eh-followup-input {
   flex: 1;
   min-width: 0;
@@ -842,11 +849,11 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
     badge.textContent = modeTag ? `${baseLabel} · ${modeTag}` : baseLabel;
     meta.appendChild(badge);
 
-    // "Глубже" (HIGH effort re-ask) button
+    // "Глубже" (HIGH effort re-ask) button — placed inside the expanded explanation panel
     const deeperBtn = document.createElement('button');
     deeperBtn.type = 'button';
     deeperBtn.className = 'eh-btn eh-btn-mini';
-    deeperBtn.textContent = 'Глубже';
+    deeperBtn.textContent = 'Переспросить глубже (HIGH)';
     deeperBtn.title = 'Переспросить с максимальной глубиной рассуждений (HIGH)';
     deeperBtn.addEventListener('click', () => {
       void runAsk({ thinkingLevelOverride: 'HIGH' });
@@ -952,7 +959,11 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
       }
     });
 
-    explanationBox.append(followUpThread, followUpForm);
+    const explainActions = document.createElement('div');
+    explainActions.className = 'eh-explain-actions';
+    explainActions.appendChild(deeperBtn);
+
+    explanationBox.append(explainActions, followUpThread, followUpForm);
 
     explainBtn.addEventListener('click', () => {
       isExplanationOpen = !isExplanationOpen;
@@ -961,7 +972,7 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
       explainBtn.setAttribute('aria-expanded', String(isExplanationOpen));
     });
 
-    meta.append(deeperBtn, screenshotBtn, explainBtn);
+    meta.append(screenshotBtn, explainBtn);
     summaryRow.append(pill, shortEl, meta);
     resultContainer.append(summaryRow, explanationBox);
   };
