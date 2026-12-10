@@ -1,4 +1,4 @@
-import { buildChatGptUrl, buildQuestionPrompt } from '../shared/prompt';
+import { buildQuestionPrompt } from '../shared/prompt';
 import { loadSettings } from '../shared/storage';
 import type {
   AskAiMessage,
@@ -629,31 +629,68 @@ async function captureQuestionScreenshot(
   };
 }
 
+interface HostEntry {
+  host: HTMLElement;
+  parent: Node;
+  next: Node | null;
+}
+
+const mountedQuestions = new WeakSet<HTMLElement>();
+const hostEntries: HostEntry[] = [];
+
+export function isQuestionMounted(queEl: HTMLElement): boolean {
+  return mountedQuestions.has(queEl);
+}
+
+/**
+ * Shows/hides every mounted widget. When hidden the host is detached from the
+ * DOM entirely (no trace left); when shown it is re-inserted at its old spot.
+ */
+export function applyWidgetsVisibility(hidden: boolean): void {
+  for (const entry of hostEntries) {
+    if (hidden) {
+      if (entry.host.parentNode) entry.host.remove();
+    } else if (!entry.host.parentNode) {
+      const next =
+        entry.next && entry.next.parentNode === entry.parent ? entry.next : null;
+      entry.parent.insertBefore(entry.host, next);
+    }
+  }
+}
+
 /**
  * Mounts an isolated Shadow DOM EDU-helper widget below a Moodle `.que` question block.
  * Safe to call repeatedly on the same element (idempotent).
  */
 export function mountQuestionWidget(queEl: HTMLElement): void {
-  if (queEl.dataset.eduHelperMounted === '1') {
+  if (mountedQuestions.has(queEl)) {
     return;
   }
-  queEl.dataset.eduHelperMounted = '1';
+  mountedQuestions.add(queEl);
 
   const host = document.createElement('div');
-  host.className = 'edu-helper-host';
 
   const formulation = queEl.querySelector('.formulation');
   const content = queEl.querySelector('.content');
 
+  let parent: Node;
+  let next: Node | null;
   if (formulation && formulation.parentElement) {
-    formulation.insertAdjacentElement('afterend', host);
+    parent = formulation.parentElement;
+    next = formulation.nextSibling;
+    parent.insertBefore(host, next);
   } else if (content) {
-    content.appendChild(host);
+    parent = content;
+    next = null;
+    parent.appendChild(host);
   } else {
-    queEl.appendChild(host);
+    parent = queEl;
+    next = null;
+    parent.appendChild(host);
   }
+  hostEntries.push({ host, parent, next });
 
-  const shadow = host.attachShadow({ mode: 'open' });
+  const shadow = host.attachShadow({ mode: 'closed' });
 
   const styleEl = document.createElement('style');
   styleEl.textContent = WIDGET_STYLES;
@@ -678,17 +715,12 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
   askBtn.className = 'eh-btn eh-btn-primary';
   askBtn.textContent = 'Спросить ИИ';
 
-  const chatGptBtn = document.createElement('button');
-  chatGptBtn.type = 'button';
-  chatGptBtn.className = 'eh-btn';
-  chatGptBtn.textContent = 'Открыть в ChatGPT';
-
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'eh-btn';
   copyBtn.textContent = 'Копировать промпт';
 
-  actions.append(askBtn, chatGptBtn, copyBtn);
+  actions.append(askBtn, copyBtn);
   toolbar.appendChild(actions);
 
   const resultContainer = document.createElement('div');
@@ -979,18 +1011,6 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
 
   askBtn.addEventListener('click', () => {
     void runAsk();
-  });
-
-  chatGptBtn.addEventListener('click', async () => {
-    try {
-      const question = await parseQuestionElement(queEl, false);
-      const promptText = buildQuestionPrompt(question);
-      const url = buildChatGptUrl(promptText);
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      renderErrorState(`Не удалось открыть ChatGPT: ${msg}`);
-    }
   });
 
   copyBtn.addEventListener('click', async () => {
