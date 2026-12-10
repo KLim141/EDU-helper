@@ -1,0 +1,45 @@
+# PLAN — EDU-helper
+
+## Stage 0 — Workspace & Antigravity Setup
+- [x] Check local toolchain (Git, Node.js)
+- [x] Create `AGENTS.md`, `PLAN.md`, `docs/stankin-moodle.md`, `.gitignore`
+- [x] Initialize Git repository
+
+## Stage 1 — WXT + TypeScript Extension Scaffold
+- [x] Initialize WXT project with TypeScript
+- [x] Configure `wxt.config.ts` (manifest permissions for `edu.stankin.ru`, `storage`, Chrome + Firefox targets)
+- [x] Verify `npm.cmd run build` (Chrome) and `npm.cmd run build:firefox` (Firefox)
+
+## Stage 2 — Moodle Parser & Shadow DOM UI
+- [x] Implement Moodle / СЭО 3KL question parser (`src/moodle/parser.ts`): text, options, MathJax/LaTeX formulas
+- [x] Implement authenticated image fetcher for `/pluginfile.php/...` (`credentials: "include"` → base64)
+- [x] Mount Shadow DOM widget under each question: «Спросить ИИ», «Открыть в ChatGPT», «Копировать промпт», collapsible answer box
+
+## Stage 3 — AI Providers & Popup Settings
+- [x] Define unified provider interface & message protocol (`content` ↔ `background`)
+- [x] Implement `gemini.ts` (Google AI Studio, text + images)
+- [x] Implement `openai-compat.ts` (OpenRouter / Groq / OpenAI / Ollama / LM Studio / SSH tunnel)
+- [x] Implement `claude.ts` (Anthropic Messages API)
+- [x] Build Popup settings UI (provider switcher, API key / base URL, model, system prompt)
+
+## Stage 4 — Real Page Tuning & MVP Polish
+- [x] Test against real `edu.stankin.ru` СЭО 3KL pages
+- [x] Match EOS light theme, green `#639d56` accent, square corners (`border-radius: 0`), regular answer font
+- [x] Compact 1-line answer + expandable explanation, `Alt+E` visibility toggle, `runAt: document_start`
+- [x] Add Gemini Effort (`MINIMAL`/`LOW`/`MEDIUM`/`HIGH`), topic context notes, and auto-resetting question history window
+- [x] Make initial MVP Git commit
+
+## Stage 5 — Speed, Parsing & UX Improvements
+- [ ] Persist `Alt+E` visibility state across page navigations (`storage.local`)
+- [ ] Add «Проверить подключение» button with response latency (ms) in popup
+- [ ] Lightweight zero-dependency LaTeX formatter for explanation blocks
+- [ ] Preserve whitespace-aligned pseudo-tables (`&nbsp;`) in `src/moodle/parser.ts`
+
+## Stage 6 — Interactive Widget Actions
+- [ ] Add «Глубже (HIGH)» re-ask button next to «Пояснение»
+- [ ] Add «Скрин вопроса» button (capture & crop `.que` block and send as image to AI)
+- [ ] Add follow-up question input inside the expanded explanation panel
+
+## Stage 7 — Subject Context Profiles (`.md` files)
+- [ ] Align on `.md` profile import/switching UX
+- [ ] Implement `.md` subject context profiles in popup and storage

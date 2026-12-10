@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EDU-helper</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main id="app">
+      <header class="header">
+        <div class="header-title-row">
+          <h1>EDU-helper</h1>
+          <span class="badge">STANKIN</span>
+        </div>
+        <p class="subtitle">ИИ-помощник для edu.stankin.ru · Alt+E — скрыть / показать</p>
+      </header>
+
+      <form id="settings-form" class="form" novalidate>
+        <section class="card">
+          <div class="field">
+            <label for="provider">Провайдер ИИ</label>
+            <select id="provider" name="provider">
+              <option value="gemini">Google Gemini (бесплатный AI Studio)</option>
+              <option value="openai-compat">
+                OpenAI-совместимый (Ollama / LM Studio / SSH / OpenRouter / Groq / OpenAI)
+              </option>
+              <option value="claude">Anthropic Claude</option>
+            </select>
+          </div>
+
+          <!-- Gemini -->
+          <div class="provider-section" data-provider="gemini">
+            <div class="field">
+              <label for="gemini-api-key">API-ключ Gemini</label>
+              <div class="input-with-toggle">
+                <input
+                  id="gemini-api-key"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="AIza..."
+                />
+                <button
+                  type="button"
+                  class="icon-btn toggle-visibility"
+                  data-target="gemini-api-key"
+                  aria-label="Показать или скрыть ключ"
+                  title="Показать / скрыть"
+                >
+                  Показать
+                </button>
+              </div>
+              <p class="hint">
+                Бесплатный ключ можно получить в
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >Google AI Studio (aistudio.google.com)</a>
+                без карты.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="gemini-model">Модель</label>
+              <input
+                id="gemini-model"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="gemini-3.5-flash-lite"
+              />
+            </div>
+
+            <div class="field">
+              <label for="gemini-thinking-level">Уровень рассуждений (Effort)</label>
+              <select id="gemini-thinking-level" name="geminiThinkingLevel">
+                <option value="MINIMAL">Минимальный (быстрее всех)</option>
+                <option value="LOW">Низкий (быстро + базовые рассуждения)</option>
+                <option value="MEDIUM">Средний (баланс скорости и точности)</option>
+                <option value="HIGH">Высокий (сложные задачи, медленнее)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- OpenAI-compatible -->
+          <div class="provider-section" data-provider="openai-compat" hidden>
+            <div class="field">
+              <span class="field-label">Быстрые пресеты</span>
+              <div class="preset-group" id="openai-presets">
+                <button
+                  type="button"
+                  class="preset-btn"
+                  data-base-url="http://localhost:11434/v1"
+                  data-model="llama3.2"
+                >
+                  Ollama (localhost)
+                </button>
+                <button
+                  type="button"
+                  class="preset-btn"
+                  data-base-url="http://localhost:1234/v1"
+                  data-model="local-model"
+                >
+                  LM Studio (localhost)
+                </button>
+                <button
+                  type="button"
+                  class="preset-btn"
+                  data-base-url="https://openrouter.ai/api/v1"
+                  data-model="meta-llama/llama-3.3-70b-instruct:free"
+                >
+                  OpenRouter (:free)
+                </button>
+                <button
+                  type="button"
+                  class="preset-btn"
+                  data-base-url="https://api.groq.com/openai/v1"
+                  data-model="llama-3.3-70b-versatile"
+                >
+                  Groq
+                </button>
+                <button
+                  type="button"
+                  class="preset-btn"
+                  data-base-url="https://api.openai.com/v1"
+                  data-model="gpt-4o-mini"
+                >
+                  OpenAI
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="openai-base-url">Base URL</label>
+              <input
+                id="openai-base-url"
+                type="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="http://localhost:11434/v1"
+              />
+              <p class="hint">
+                Для удалённого сервера можно пробросить порт через SSH-туннель:
+                <code>ssh -L 11434:localhost:11434 user@host</code>
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="openai-api-key">
+                API-ключ <span class="optional">(необязательно для локальных / SSH)</span>
+              </label>
+              <div class="input-with-toggle">
+                <input
+                  id="openai-api-key"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="sk-..."
+                />
+                <button
+                  type="button"
+                  class="icon-btn toggle-visibility"
+                  data-target="openai-api-key"
+                  aria-label="Показать или скрыть ключ"
+                  title="Показать / скрыть"
+                >
+                  Показать
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="openai-model">Модель</label>
+              <input
+                id="openai-model"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="llama3.2"
+              />
+            </div>
+          </div>
+
+          <!-- Anthropic Claude -->
+          <div class="provider-section" data-provider="claude" hidden>
+            <div class="field">
+              <label for="claude-api-key">API-ключ Claude</label>
+              <div class="input-with-toggle">
+                <input
+                  id="claude-api-key"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="sk-ant-..."
+                />
+                <button
+                  type="button"
+                  class="icon-btn toggle-visibility"
+                  data-target="claude-api-key"
+                  aria-label="Показать или скрыть ключ"
+                  title="Показать / скрыть"
+                >
+                  Показать
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="claude-model">Модель</label>
+              <input
+                id="claude-model"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="claude-3-5-sonnet-latest"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <label class="checkbox-row" for="include-images">
+            <input id="include-images" type="checkbox" />
+            <span>Отправлять картинки из вопросов (если модель поддерживает)</span>
+          </label>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="history-window-size">Окно истории вопросов</label>
+              <button type="button" id="clear-history-btn" class="link-btn">
+                Сбросить историю
+              </button>
+            </div>
+            <select id="history-window-size" name="historyWindowSize">
+              <option value="0">Выкл (каждый вопрос отдельно — быстрее)</option>
+              <option value="5">Помнить 5 вопросов (затем автосброс)</option>
+              <option value="10">Помнить 10 вопросов (затем автосброс)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="context-notes">
+                Контекст темы / конспект <span class="optional">(необязательно)</span>
+              </label>
+              <button type="button" id="clear-context-btn" class="link-btn">
+                Очистить
+              </button>
+            </div>
+            <textarea
+              id="context-notes"
+              rows="3"
+              spellcheck="true"
+              placeholder="Вставьте сюда ключевые формулы, определения или заметки по текущей теме..."
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="system-prompt">Системный промпт</label>
+              <button type="button" id="reset-prompt-btn" class="link-btn">
+                Сбросить по умолчанию
+              </button>
+            </div>
+            <textarea
+              id="system-prompt"
+              rows="4"
+              spellcheck="true"
+              placeholder="Инструкция для модели..."
+            ></textarea>
+          </div>
+        </section>
+
+        <footer class="footer">
+          <button type="submit" id="save-btn" class="primary-btn">Сохранить</button>
+          <span id="save-toast" class="toast" role="status" aria-live="polite"></span>
+        </footer>
+      </form>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

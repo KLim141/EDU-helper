@@ -1,0 +1,233 @@
+import { loadSettings, saveSettings } from '../../src/shared/storage';
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_SYSTEM_PROMPT,
+  type ClearHistoryMessage,
+  type ExtensionSettings,
+  type HistoryWindowSize,
+  type ProviderId,
+  type ThinkingLevel,
+} from '../../src/shared/types';
+
+function getElement<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) {
+    throw new Error(`[EDU-helper] Missing element #${id}`);
+  }
+  return el as T;
+}
+
+function isProviderId(value: string): value is ProviderId {
+  return value === 'gemini' || value === 'openai-compat' || value === 'claude';
+}
+
+function isThinkingLevel(value: string): value is ThinkingLevel {
+  return (
+    value === 'MINIMAL' ||
+    value === 'LOW' ||
+    value === 'MEDIUM' ||
+    value === 'HIGH'
+  );
+}
+
+function parseHistoryWindowSize(value: string): HistoryWindowSize {
+  const num = Number(value);
+  if (num === 5 || num === 10) return num;
+  return 0;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  void initPopup();
+});
+
+async function initPopup(): Promise<void> {
+  const form = getElement<HTMLFormElement>('settings-form');
+  const providerSelect = getElement<HTMLSelectElement>('provider');
+
+  const geminiApiKeyInput = getElement<HTMLInputElement>('gemini-api-key');
+  const geminiModelInput = getElement<HTMLInputElement>('gemini-model');
+  const geminiThinkingSelect = getElement<HTMLSelectElement>('gemini-thinking-level');
+
+  const openaiBaseUrlInput = getElement<HTMLInputElement>('openai-base-url');
+  const openaiApiKeyInput = getElement<HTMLInputElement>('openai-api-key');
+  const openaiModelInput = getElement<HTMLInputElement>('openai-model');
+
+  const claudeApiKeyInput = getElement<HTMLInputElement>('claude-api-key');
+  const claudeModelInput = getElement<HTMLInputElement>('claude-model');
+
+  const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
+  const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
+  const clearHistoryBtn = getElement<HTMLButtonElement>('clear-history-btn');
+  const contextNotesTextarea = getElement<HTMLTextAreaElement>('context-notes');
+  const clearContextBtn = getElement<HTMLButtonElement>('clear-context-btn');
+  const systemPromptTextarea = getElement<HTMLTextAreaElement>('system-prompt');
+  const resetPromptBtn = getElement<HTMLButtonElement>('reset-prompt-btn');
+
+  const saveBtn = getElement<HTMLButtonElement>('save-btn');
+  const saveToast = getElement<HTMLSpanElement>('save-toast');
+
+  const providerSections = Array.from(
+    document.querySelectorAll<HTMLElement>('.provider-section[data-provider]'),
+  );
+  const presetButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('#openai-presets .preset-btn'),
+  );
+  const toggleButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.toggle-visibility'),
+  );
+
+  let toastTimer: number | undefined;
+
+  const showToast = (message: string, kind: 'success' | 'error'): void => {
+    if (toastTimer !== undefined) {
+      window.clearTimeout(toastTimer);
+    }
+    saveToast.textContent = message;
+    saveToast.className = `toast visible ${kind}`;
+    toastTimer = window.setTimeout(() => {
+      saveToast.classList.remove('visible');
+    }, 2200);
+  };
+
+  const syncProviderVisibility = (provider: ProviderId): void => {
+    for (const section of providerSections) {
+      section.hidden = section.dataset.provider !== provider;
+    }
+  };
+
+  const syncActivePreset = (): void => {
+    const currentUrl = openaiBaseUrlInput.value.trim().replace(/\/+$/, '');
+    for (const btn of presetButtons) {
+      const presetUrl = (btn.dataset.baseUrl ?? '').replace(/\/+$/, '');
+      btn.classList.toggle('active', presetUrl.length > 0 && currentUrl === presetUrl);
+    }
+  };
+
+  const applySettingsToForm = (settings: ExtensionSettings): void => {
+    providerSelect.value = settings.provider;
+    geminiApiKeyInput.value = settings.geminiApiKey;
+    geminiModelInput.value = settings.geminiModel;
+    geminiThinkingSelect.value = settings.geminiThinkingLevel;
+
+    openaiBaseUrlInput.value = settings.openaiBaseUrl;
+    openaiApiKeyInput.value = settings.openaiApiKey;
+    openaiModelInput.value = settings.openaiModel;
+
+    claudeApiKeyInput.value = settings.claudeApiKey;
+    claudeModelInput.value = settings.claudeModel;
+
+    includeImagesCheckbox.checked = settings.includeImages;
+    historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
+    contextNotesTextarea.value = settings.contextNotes ?? '';
+    systemPromptTextarea.value = settings.systemPrompt;
+
+    syncProviderVisibility(settings.provider);
+    syncActivePreset();
+  };
+
+  providerSelect.addEventListener('change', () => {
+    const value = providerSelect.value;
+    if (isProviderId(value)) {
+      syncProviderVisibility(value);
+    }
+  });
+
+  openaiBaseUrlInput.addEventListener('input', syncActivePreset);
+
+  for (const btn of presetButtons) {
+    btn.addEventListener('click', () => {
+      const baseUrl = btn.dataset.baseUrl;
+      const model = btn.dataset.model;
+      if (baseUrl) {
+        openaiBaseUrlInput.value = baseUrl;
+      }
+      if (model) {
+        openaiModelInput.value = model;
+      }
+      syncActivePreset();
+    });
+  }
+
+  for (const btn of toggleButtons) {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.target;
+      if (!targetId) return;
+      const input = document.getElementById(targetId) as HTMLInputElement | null;
+      if (!input) return;
+
+      const isPassword = input.type === 'password';
+      input.type = isPassword ? 'text' : 'password';
+      btn.textContent = isPassword ? 'Скрыть' : 'Показать';
+    });
+  }
+
+  resetPromptBtn.addEventListener('click', () => {
+    systemPromptTextarea.value = DEFAULT_SYSTEM_PROMPT;
+  });
+
+  clearContextBtn.addEventListener('click', () => {
+    contextNotesTextarea.value = '';
+  });
+
+  clearHistoryBtn.addEventListener('click', async () => {
+    try {
+      const msg: ClearHistoryMessage = { type: 'CLEAR_HISTORY' };
+      await browser.runtime.sendMessage(msg);
+      showToast('История очищена', 'success');
+    } catch (error) {
+      console.error('[EDU-helper] Failed to clear history:', error);
+      showToast('Не удалось очистить', 'error');
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    saveBtn.disabled = true;
+
+    try {
+      const provider: ProviderId = isProviderId(providerSelect.value)
+        ? providerSelect.value
+        : DEFAULT_SETTINGS.provider;
+
+      const geminiThinkingLevel: ThinkingLevel = isThinkingLevel(
+        geminiThinkingSelect.value,
+      )
+        ? geminiThinkingSelect.value
+        : DEFAULT_SETTINGS.geminiThinkingLevel;
+
+      const updated: ExtensionSettings = {
+        provider,
+        geminiApiKey: geminiApiKeyInput.value.trim(),
+        geminiModel: geminiModelInput.value.trim() || DEFAULT_SETTINGS.geminiModel,
+        geminiThinkingLevel,
+        openaiBaseUrl: openaiBaseUrlInput.value.trim() || DEFAULT_SETTINGS.openaiBaseUrl,
+        openaiApiKey: openaiApiKeyInput.value.trim(),
+        openaiModel: openaiModelInput.value.trim() || DEFAULT_SETTINGS.openaiModel,
+        claudeApiKey: claudeApiKeyInput.value.trim(),
+        claudeModel: claudeModelInput.value.trim() || DEFAULT_SETTINGS.claudeModel,
+        includeImages: includeImagesCheckbox.checked,
+        historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
+        contextNotes: contextNotesTextarea.value.trim(),
+        systemPrompt: systemPromptTextarea.value.trim() || DEFAULT_SYSTEM_PROMPT,
+      };
+
+      const saved = await saveSettings(updated);
+      applySettingsToForm(saved);
+      showToast('Сохранено!', 'success');
+    } catch (error) {
+      console.error('[EDU-helper] Failed to save settings:', error);
+      showToast('Ошибка сохранения', 'error');
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  try {
+    const settings = await loadSettings();
+    applySettingsToForm(settings);
+  } catch (error) {
+    console.error('[EDU-helper] Failed to load settings:', error);
+    applySettingsToForm(DEFAULT_SETTINGS);
+    showToast('Не удалось загрузить настройки', 'error');
+  }
+}

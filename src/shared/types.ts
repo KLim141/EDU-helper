@@ -1,0 +1,97 @@
+export type ProviderId = 'gemini' | 'openai-compat' | 'claude';
+export type ThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
+export type HistoryWindowSize = 0 | 5 | 10;
+
+export interface ChatTurn {
+  user: string;
+  assistant: string;
+}
+
+export interface ExtensionSettings {
+  provider: ProviderId;
+  // Gemini (Google AI Studio)
+  geminiApiKey: string;
+  geminiModel: string;
+  geminiThinkingLevel: ThinkingLevel;
+  // OpenAI-compatible (OpenAI, OpenRouter :free, Groq, Ollama, LM Studio, SSH tunnel)
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  // Anthropic Claude
+  claudeApiKey: string;
+  claudeModel: string;
+  // Shared prompt & context settings
+  systemPrompt: string;
+  contextNotes: string;
+  historyWindowSize: HistoryWindowSize;
+  includeImages: boolean;
+}
+
+export const DEFAULT_SYSTEM_PROMPT =
+  'Ты учебный ИИ-помощник для студента технического вуза. Отвечай на русском языке строго в формате:\n' +
+  'Ответ: <максимально краткий и точный ответ или верный вариант в одну строку>\n' +
+  'Пояснение: <короткое понятное пояснение в 2–4 предложения>';
+
+export const DEFAULT_SETTINGS: ExtensionSettings = {
+  provider: 'gemini',
+  geminiApiKey: '',
+  geminiModel: 'gemini-3.5-flash-lite',
+  geminiThinkingLevel: 'LOW',
+  openaiBaseUrl: 'http://localhost:11434/v1',
+  openaiApiKey: '',
+  openaiModel: 'llama3.2',
+  claudeApiKey: '',
+  claudeModel: 'claude-3-5-sonnet-latest',
+  systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  contextNotes: '',
+  historyWindowSize: 0,
+  includeImages: true,
+};
+
+export interface ExtractedImage {
+  url: string;
+  alt: string;
+  mimeType: string;
+  base64: string;
+}
+
+export interface ParsedQuestion {
+  id: string;
+  numberLabel: string;
+  questionType: string;
+  text: string;
+  options: string[];
+  formulas: string[];
+  images: ExtractedImage[];
+}
+
+export interface AskAiMessage {
+  type: 'ASK_AI';
+  payload: {
+    question: ParsedQuestion;
+    promptText: string;
+  };
+}
+
+export interface ClearHistoryMessage {
+  type: 'CLEAR_HISTORY';
+}
+
+export interface ClearHistoryResponse {
+  ok: true;
+  clearedCount: number;
+}
+
+export interface AskAiSuccessResponse {
+  ok: true;
+  answer: string;
+  provider: ProviderId;
+  model: string;
+}
+
+export interface AskAiErrorResponse {
+  ok: false;
+  error: string;
+}
+
+export type AskAiResponse = AskAiSuccessResponse | AskAiErrorResponse;

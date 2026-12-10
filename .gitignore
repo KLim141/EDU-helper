@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# WXT build artifacts
+.output/
+.wxt/
+dist/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,417 @@
+import type { ExtractedImage, ParsedQuestion } from '../shared/types';
+
+const KNOWN_QUESTION_TYPES = [
+  'multichoiceset',
+  'multichoice',
+  'truefalse',
+  'shortanswer',
+  'ddmatch',
+  'match',
+  'numerical',
+  'calculatedmulti',
+  'calculatedsimple',
+  'calculated',
+  'essay',
+  'ddwtos',
+  'ddimageortext',
+  'ddmarker',
+  'gapselect',
+  'multianswer',
+  'randomsamatch',
+  'ordering',
+  'description',
+  'stack',
+  'coderunner',
+] as const;
+
+const MAX_IMAGES = 4;
+const MIN_IMAGE_DIMENSION = 32;
+let fallbackIdCounter = 0;
+
+/**
+ * Finds top-level Moodle question containers (`.que`) within `root`,
+ * avoiding duplicates and skipping nested `.que` elements.
+ */
+export function findQuestionElements(root: ParentNode = document): HTMLElement[] {
+  const seen = new Set<HTMLElement>();
+  const results: HTMLElement[] = [];
+
+  const candidates = root.querySelectorAll('.que');
+  for (const node of candidates) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (seen.has(node)) continue;
+    // Skip nested .que elements inside another .que
+    if (node.parentElement?.closest('.que')) continue;
+
+    seen.add(node);
+    results.push(node);
+  }
+
+  return results;
+}
+
+function getOrCreateQuestionId(queEl: HTMLElement): string {
+  if (queEl.id && queEl.id.trim().length > 0) {
+    return queEl.id.trim();
+  }
+  if (!queEl.dataset.eduHelperQid) {
+    fallbackIdCounter += 1;
+    queEl.dataset.eduHelperQid = `edu-helper-q-${fallbackIdCounter}`;
+  }
+  return queEl.dataset.eduHelperQid;
+}
+
+function inferQuestionType(queEl: HTMLElement): string {
+  for (const typeName of KNOWN_QUESTION_TYPES) {
+    if (queEl.classList.contains(typeName)) {
+      return typeName;
+    }
+  }
+  return 'unknown';
+}
+
+function normalizeWhitespace(raw: string): string {
+  return raw
+    .replace(/\u00a0/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function recordFormula(latex: string, formulasAcc: string[]): string {
+  const cleaned = latex.trim();
+  if (cleaned.length > 0) {
+    formulasAcc.push(cleaned);
+  }
+  return cleaned;
+}
+
+/**
+ * Clones `container` and extracts clean readable text while preserving inline LaTeX
+ * formulas and collecting them into `formulasAcc`. Never mutates the live DOM.
+ */
+function extractCleanTextAndFormulas(container: Element, formulasAcc: string[]): string {
+  const clone = container.cloneNode(true) as Element;
+
+  // Remove our own widget and visually-hidden Moodle helper labels
+  clone
+    .querySelectorAll('.edu-helper-host, .accesshide, .sr-only, .visually-hidden')
+    .forEach((el) => el.remove());
+
+  // 1. MathJax v2: <script type="math/tex"> (or mode=display)
+  clone.querySelectorAll('script[type^="math/tex"]').forEach((scriptEl) => {
+    const rawLatex = scriptEl.textContent ?? '';
+    const latex = recordFormula(rawLatex, formulasAcc);
+    if (!latex) {
+      scriptEl.remove();
+      return;
+    }
+    const isDisplay = (scriptEl.getAttribute('type') ?? '').includes('mode=display');
+    const replacement = document.createTextNode(isDisplay ? `$$${latex}$$` : `$${latex}$`);
+    scriptEl.replaceWith(replacement);
+  });
+
+  // Remove MathJax v2 visual/preview nodes so formulas are not duplicated
+  clone
+    .querySelectorAll('.MathJax, .MathJax_Display, .MathJax_Preview, .MJX_Assistive_MathML')
+    .forEach((el) => el.remove());
+
+  // 2. MathJax v3: <mjx-container>
+  clone.querySelectorAll('mjx-container').forEach((mjxEl) => {
+    const annotation = mjxEl.querySelector('annotation[encoding="application/x-tex"]');
+    if (annotation?.textContent) {
+      const latex = recordFormula(annotation.textContent, formulasAcc);
+      if (latex) {
+        const isDisplay = mjxEl.getAttribute('display') === 'true';
+        mjxEl.replaceWith(document.createTextNode(isDisplay ? `$$${latex}$$` : `$${latex}$`));
+        return;
+      }
+    }
+    // Fallback: keep assistive MathML text if present
+    const assistive = mjxEl.querySelector('mjx-assistive-mml');
+    if (assistive?.textContent) {
+      mjxEl.replaceWith(document.createTextNode(assistive.textContent.trim()));
+    }
+  });
+
+  // 3. KaTeX or standalone MathML with TeX annotation
+  clone.querySelectorAll('annotation[encoding="application/x-tex"]').forEach((annEl) => {
+    const latex = recordFormula(annEl.textContent ?? '', formulasAcc);
+    if (!latex) return;
+    const wrapper = annEl.closest('.katex-display, .katex, math') ?? annEl;
+    const isDisplay = wrapper.classList.contains('katex-display');
+    wrapper.replaceWith(document.createTextNode(isDisplay ? `$$${latex}$$` : `$${latex}$`));
+  });
+
+  // 4. Moodle TeX filter images: <img class="texrender" alt="...">
+  clone.querySelectorAll('img.texrender[alt]').forEach((imgEl) => {
+    const alt = imgEl.getAttribute('alt') ?? '';
+    const latex = recordFormula(alt, formulasAcc);
+    if (latex) {
+      imgEl.replaceWith(document.createTextNode(`$${latex}$`));
+    } else {
+      imgEl.remove();
+    }
+  });
+
+  // Remove remaining non-content tags
+  clone.querySelectorAll('script, style, noscript').forEach((el) => el.remove());
+
+  // Preserve line breaks for <br> and block elements
+  clone.querySelectorAll('br').forEach((br) => {
+    br.replaceWith(document.createTextNode('\n'));
+  });
+  clone.querySelectorAll('p, div, li, tr, pre, blockquote').forEach((block) => {
+    block.appendChild(document.createTextNode('\n'));
+  });
+
+  return normalizeWhitespace(clone.textContent ?? '');
+}
+
+function extractOptions(queEl: HTMLElement, formulasAcc: string[]): string[] {
+  const answerEl = queEl.querySelector('.answer');
+  if (!answerEl) return [];
+
+  const options: string[] = [];
+
+  // Case 1: Matching questions with <select> dropdowns
+  const selects = Array.from(answerEl.querySelectorAll('select'));
+  if (selects.length > 0) {
+    const rows = Array.from(answerEl.querySelectorAll('tr, .r0, .r1'));
+    const sharedChoices = new Set<string>();
+
+    for (const select of selects) {
+      for (const opt of Array.from(select.options)) {
+        const text = normalizeWhitespace(opt.textContent ?? '');
+        if (!text) continue;
+        // Skip Moodle default placeholder option ("Выберите..." / "Choose...")
+        if ((opt.value === '' || opt.value === '0') && /выбер|choose|select|\.\.\./i.test(text)) {
+          continue;
+        }
+        sharedChoices.add(text);
+      }
+    }
+
+    for (const row of rows) {
+      const textCell = row.querySelector('td.text, .text, label');
+      if (textCell) {
+        const labelText = extractCleanTextAndFormulas(textCell, formulasAcc);
+        if (labelText) {
+          options.push(labelText);
+        }
+      }
+    }
+
+    if (sharedChoices.size > 0) {
+      options.push(`Доступные варианты для сопоставления: ${Array.from(sharedChoices).join(' | ')}`);
+    }
+
+    return options;
+  }
+
+  // Case 2: Radio / checkbox choice rows (.r0, .r1)
+  const choiceRows = Array.from(answerEl.querySelectorAll(':scope > .r0, :scope > .r1, .r0, .r1'));
+  const seenRows = new Set<Element>();
+
+  for (const row of choiceRows) {
+    if (seenRows.has(row)) continue;
+    seenRows.add(row);
+
+    const labelEl =
+      row.querySelector('[data-region="answer-label"]') ??
+      row.querySelector('label') ??
+      row;
+
+    const text = extractCleanTextAndFormulas(labelEl, formulasAcc);
+    if (text) {
+      options.push(text);
+    }
+  }
+
+  if (options.length > 0) {
+    return options;
+  }
+
+  // Case 3: Direct [data-region="answer-label"] or <label> elements inside .answer
+  const labels = Array.from(
+    answerEl.querySelectorAll('[data-region="answer-label"], label'),
+  );
+  for (const label of labels) {
+    const text = extractCleanTextAndFormulas(label, formulasAcc);
+    if (text && !options.includes(text)) {
+      options.push(text);
+    }
+  }
+
+  if (options.length > 0) {
+    return options;
+  }
+
+  // Case 4: Text / numerical / essay inputs
+  const textInputs = answerEl.querySelectorAll(
+    'input[type="text"], input[type="number"], input:not([type]), textarea',
+  );
+  if (textInputs.length > 0) {
+    const first = textInputs[0] as HTMLInputElement | HTMLTextAreaElement;
+    const isTextarea = first.tagName.toLowerCase() === 'textarea';
+    const placeholder = first.getAttribute('placeholder')?.trim();
+    const baseHint = isTextarea ? '[Поле для развёрнутого ответа]' : '[Поле для ввода ответа]';
+    options.push(placeholder ? `${baseHint} (${placeholder})` : baseHint);
+  }
+
+  return options;
+}
+
+function isDecorativeImage(img: HTMLImageElement): boolean {
+  if (img.classList.contains('texrender')) return true;
+  if (
+    img.classList.contains('icon') ||
+    img.classList.contains('smallicon') ||
+    img.classList.contains('emoticon') ||
+    img.classList.contains('req')
+  ) {
+    return true;
+  }
+
+  const src = img.getAttribute('src') ?? img.src ?? '';
+  if (!src) return true;
+
+  // Skip standard Moodle UI icon sprites/pix
+  if (/\/theme\/image\.php\/|\/pix\/[ie]\//i.test(src)) {
+    return true;
+  }
+
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (w > 0 && h > 0 && w < MIN_IMAGE_DIMENSION && h < MIN_IMAGE_DIMENSION) {
+    return true;
+  }
+
+  return false;
+}
+
+async function fetchImageAsBase64(url: string): Promise<{ mimeType: string; base64: string }> {
+  // Handle inline data URLs without network fetch
+  if (url.startsWith('data:')) {
+    const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.+)$/i.exec(url);
+    if (match) {
+      return {
+        mimeType: match[1] || 'image/png',
+        base64: match[2],
+      };
+    }
+    throw new Error('Unsupported data URL format');
+  }
+
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch image: HTTP ${res.status}`);
+  }
+
+  const blob = await res.blob();
+  const mimeType = blob.type || 'image/png';
+  if (!mimeType.startsWith('image/')) {
+    throw new Error(`Unexpected non-image MIME type: ${mimeType}`);
+  }
+
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < buffer.length; i += 0x8000) {
+    binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
+  }
+
+  return {
+    mimeType,
+    base64: btoa(binary),
+  };
+}
+
+async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
+  const containers = [
+    queEl.querySelector('.qtext'),
+    queEl.querySelector('.answer'),
+  ].filter((el): el is Element => el !== null);
+
+  if (containers.length === 0) {
+    const formulation = queEl.querySelector('.formulation');
+    if (formulation) containers.push(formulation);
+  }
+
+  const seenUrls = new Set<string>();
+  const candidates: HTMLImageElement[] = [];
+
+  for (const container of containers) {
+    const imgs = container.querySelectorAll('img');
+    for (const img of imgs) {
+      if (!(img instanceof HTMLImageElement)) continue;
+      if (img.closest('.edu-helper-host')) continue;
+      if (isDecorativeImage(img)) continue;
+
+      const resolvedUrl = img.currentSrc || img.src;
+      if (!resolvedUrl || seenUrls.has(resolvedUrl)) continue;
+
+      seenUrls.add(resolvedUrl);
+      candidates.push(img);
+
+      if (candidates.length >= MAX_IMAGES) break;
+    }
+    if (candidates.length >= MAX_IMAGES) break;
+  }
+
+  const extracted: ExtractedImage[] = [];
+  for (const img of candidates) {
+    const url = img.currentSrc || img.src;
+    try {
+      const { mimeType, base64 } = await fetchImageAsBase64(url);
+      extracted.push({
+        url,
+        alt: (img.alt ?? '').trim(),
+        mimeType,
+        base64,
+      });
+    } catch (err) {
+      console.warn('[EDU-helper] Failed to extract image:', url, err);
+    }
+  }
+
+  return extracted;
+}
+
+/**
+ * Parses a Moodle `.que` question element into a structured `ParsedQuestion`.
+ */
+export async function parseQuestionElement(
+  queEl: HTMLElement,
+  includeImages: boolean,
+): Promise<ParsedQuestion> {
+  const id = getOrCreateQuestionId(queEl);
+
+  const numberNode = queEl.querySelector('.info .no') ?? queEl.querySelector('.qno');
+  const numberLabel = normalizeWhitespace(numberNode?.textContent ?? '');
+
+  const questionType = inferQuestionType(queEl);
+  const formulasAcc: string[] = [];
+
+  const qtextEl = queEl.querySelector('.qtext') ?? queEl.querySelector('.formulation');
+  const text = qtextEl ? extractCleanTextAndFormulas(qtextEl, formulasAcc) : '';
+
+  const options = extractOptions(queEl, formulasAcc);
+
+  // Deduplicate formulas preserving order
+  const formulas = Array.from(new Set(formulasAcc.filter((f) => f.length > 0)));
+
+  const images = includeImages ? await extractImages(queEl) : [];
+
+  return {
+    id,
+    numberLabel,
+    questionType,
+    text,
+    options,
+    formulas,
+    images,
+  };
+}

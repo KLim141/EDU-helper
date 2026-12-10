@@ -1,0 +1,707 @@
+import { buildChatGptUrl, buildQuestionPrompt } from '../shared/prompt';
+import { loadSettings } from '../shared/storage';
+import type { AskAiMessage, AskAiResponse, ProviderId } from '../shared/types';
+import { parseQuestionElement } from './parser';
+
+const PROVIDER_LABELS: Record<ProviderId, string> = {
+  gemini: 'Gemini',
+  'openai-compat': 'OpenAI-compat',
+  claude: 'Claude',
+};
+
+const WIDGET_STYLES = `
+:host {
+  all: initial;
+  display: block;
+  margin-top: 10px;
+  margin-bottom: 8px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #1e293b;
+  box-sizing: border-box;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+.eh-card {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 0;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.eh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f8fafc;
+}
+
+.eh-brand {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+  margin-right: 4px;
+  user-select: none;
+}
+
+.eh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+
+.eh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 0;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.eh-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.eh-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.eh-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.eh-btn-primary {
+  background: #639d56;
+  border-color: #558b49;
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.eh-btn-primary:hover:not(:disabled) {
+  background: #558b49;
+  border-color: #49783e;
+  color: #ffffff;
+}
+
+.eh-btn-explain {
+  background: #ffffff;
+  border-color: #b7d5b0;
+  color: #3b6b31;
+  font-size: 12px;
+  padding: 3px 9px;
+  flex-shrink: 0;
+}
+
+.eh-btn-explain:hover:not(:disabled) {
+  background: #e9f3e6;
+  border-color: #8fbb85;
+  color: #2d5425;
+}
+
+.eh-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: eh-spin 0.7s linear infinite;
+}
+
+.eh-spinner-green {
+  border-color: rgba(99, 157, 86, 0.25);
+  border-top-color: #639d56;
+}
+
+@keyframes eh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.eh-result {
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.eh-result[hidden] {
+  display: none;
+}
+
+.eh-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  color: #475569;
+  font-size: 13px;
+  background: #f8fafc;
+}
+
+.eh-error {
+  margin: 8px 12px;
+  padding: 8px 10px;
+  border-radius: 0;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.eh-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f3f8f1;
+}
+
+.eh-answer-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 0;
+  background: #e5f1e2;
+  border: 1px solid #b7d5b0;
+  color: #3b6b31;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.eh-short-answer {
+  flex: 1 1 200px;
+  color: #333333;
+  font-size: 14px;
+  font-weight: 400;
+  word-break: break-word;
+}
+
+.eh-short-answer strong {
+  font-weight: 400;
+  color: inherit;
+}
+
+.eh-short-answer code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: #e5f1e2;
+  border: 1px solid #c6dfc0;
+  border-radius: 0;
+  padding: 1px 4px;
+  color: #2d5425;
+}
+
+.eh-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.eh-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 0;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.eh-explanation {
+  border-top: 1px solid #d9ead5;
+  padding: 10px 12px;
+  background: #ffffff;
+  color: #333333;
+  font-size: 13.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.eh-explanation[hidden] {
+  display: none;
+}
+
+.eh-explanation p {
+  margin: 0 0 8px 0;
+}
+
+.eh-explanation p:last-child {
+  margin-bottom: 0;
+}
+
+.eh-explanation strong {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.eh-explanation code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 0;
+  padding: 1px 5px;
+  color: #0f172a;
+}
+
+.eh-explanation pre {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border-radius: 0;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  overflow-x: auto;
+}
+
+.eh-explanation pre code {
+  display: block;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+}
+`;
+
+/**
+ * Splits a structured AI answer into a compact 1-line short answer and an expandable explanation.
+ */
+function splitAnswerAndExplanation(rawText: string): {
+  shortAnswer: string;
+  explanation: string;
+} {
+  const normalized = rawText.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) {
+    return { shortAnswer: '', explanation: '' };
+  }
+
+  const cleanShortLine = (text: string): string =>
+    text
+      // Join stray newlines right before punctuation like "2\n) Неверно"
+      .replace(/\s*\n+\s*([).,;:])/g, '$1')
+      .replace(/\n+/g, ' ')
+      .replace(/^\s*(?:\*{1,2})?(?:ответ|answer)\s*[:—-]\s*(?:\*{1,2})?\s*/i, '')
+      .replace(/^\*+|\*+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+  // Look for an explicit "Пояснение:" / "Объяснение:" / "Explanation:" section marker
+  const explainMatch = /(?:^|\n)\s*(?:\*{1,2})?(?:пояснение|объяснение|обоснование|explanation)\s*[:—-]\s*(?:\*{1,2})?\s*/i.exec(
+    normalized,
+  );
+
+  if (explainMatch && explainMatch.index !== undefined) {
+    const before = normalized.slice(0, explainMatch.index).trim();
+    const after = normalized.slice(explainMatch.index + explainMatch[0].length).trim();
+    const cleanedShort = cleanShortLine(before);
+    if (cleanedShort) {
+      return { shortAnswer: cleanedShort, explanation: after };
+    }
+  }
+
+  // Fallback 1: if separated into paragraphs by a blank line and the first paragraph is concise,
+  // treat the entire first paragraph as the short answer (prevents splitting "**2\n) Неверно**")
+  const paragraphs = normalized.split(/\n{2,}/);
+  if (paragraphs.length >= 2) {
+    const firstParaCleaned = cleanShortLine(paragraphs[0]);
+    if (firstParaCleaned && firstParaCleaned.length <= 160) {
+      return {
+        shortAnswer: firstParaCleaned,
+        explanation: paragraphs.slice(1).join('\n\n').trim(),
+      };
+    }
+  }
+
+  // Fallback 2: first non-empty line is the short answer, the rest is the explanation
+  const lines = normalized.split('\n');
+  const firstIdx = lines.findIndex((line) => line.trim().length > 0);
+  if (firstIdx === -1) {
+    return { shortAnswer: cleanShortLine(normalized), explanation: '' };
+  }
+
+  const firstLine = cleanShortLine(lines[firstIdx]);
+  const rest = lines
+    .slice(firstIdx + 1)
+    .join('\n')
+    .trim();
+
+  return {
+    shortAnswer: firstLine || lines[firstIdx].trim(),
+    explanation: rest,
+  };
+}
+
+/**
+ * Safely renders inline markdown subset (**bold** and `inline code`) into DOM nodes.
+ * Uses only textNode / textContent — never innerHTML.
+ */
+function appendInlineFormatted(parent: HTMLElement, text: string): void {
+  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      const codeEl = document.createElement('code');
+      codeEl.textContent = token.slice(1, -1);
+      parent.appendChild(codeEl);
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      const strongEl = document.createElement('strong');
+      strongEl.textContent = token.slice(2, -2);
+      parent.appendChild(strongEl);
+    }
+
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+/**
+ * Safely renders a markdown-like AI answer into DOM nodes (fenced code blocks,
+ * paragraphs, line breaks, **bold**, and `inline code`). Zero innerHTML usage.
+ */
+function renderSafeMarkdown(rawText: string): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  const normalized = rawText.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return fragment;
+
+  const fenceRegex = /```(?:[a-zA-Z0-9_+-]+)?\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  const appendTextSegment = (segment: string): void => {
+    const paragraphs = segment.split(/\n{2,}/);
+    for (const para of paragraphs) {
+      const trimmed = para.trim();
+      if (!trimmed) continue;
+
+      const p = document.createElement('p');
+      const lines = trimmed.split('\n');
+      lines.forEach((line, idx) => {
+        if (idx > 0) {
+          p.appendChild(document.createElement('br'));
+        }
+        appendInlineFormatted(p, line);
+      });
+      fragment.appendChild(p);
+    }
+  };
+
+  while ((match = fenceRegex.exec(normalized)) !== null) {
+    if (match.index > lastIndex) {
+      appendTextSegment(normalized.slice(lastIndex, match.index));
+    }
+
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    code.textContent = match[1].replace(/\n$/, '');
+    pre.appendChild(code);
+    fragment.appendChild(pre);
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < normalized.length) {
+    appendTextSegment(normalized.slice(lastIndex));
+  }
+
+  return fragment;
+}
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  textarea.style.pointerEvents = 'none';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand('copy');
+  } finally {
+    textarea.remove();
+  }
+}
+
+/**
+ * Mounts an isolated Shadow DOM EDU-helper widget below a Moodle `.que` question block.
+ * Safe to call repeatedly on the same element (idempotent).
+ */
+export function mountQuestionWidget(queEl: HTMLElement): void {
+  if (queEl.dataset.eduHelperMounted === '1') {
+    return;
+  }
+  queEl.dataset.eduHelperMounted = '1';
+
+  const host = document.createElement('div');
+  host.className = 'edu-helper-host';
+
+  const formulation = queEl.querySelector('.formulation');
+  const content = queEl.querySelector('.content');
+
+  if (formulation && formulation.parentElement) {
+    formulation.insertAdjacentElement('afterend', host);
+  } else if (content) {
+    content.appendChild(host);
+  } else {
+    queEl.appendChild(host);
+  }
+
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  const styleEl = document.createElement('style');
+  styleEl.textContent = WIDGET_STYLES;
+  shadow.appendChild(styleEl);
+
+  const card = document.createElement('div');
+  card.className = 'eh-card';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'eh-toolbar';
+
+  const brand = document.createElement('span');
+  brand.className = 'eh-brand';
+  brand.textContent = 'EDU-helper';
+  toolbar.appendChild(brand);
+
+  const actions = document.createElement('div');
+  actions.className = 'eh-actions';
+
+  const askBtn = document.createElement('button');
+  askBtn.type = 'button';
+  askBtn.className = 'eh-btn eh-btn-primary';
+  askBtn.textContent = 'Спросить ИИ';
+
+  const chatGptBtn = document.createElement('button');
+  chatGptBtn.type = 'button';
+  chatGptBtn.className = 'eh-btn';
+  chatGptBtn.textContent = 'Открыть в ChatGPT';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'eh-btn';
+  copyBtn.textContent = 'Копировать промпт';
+
+  actions.append(askBtn, chatGptBtn, copyBtn);
+  toolbar.appendChild(actions);
+
+  const resultContainer = document.createElement('div');
+  resultContainer.className = 'eh-result';
+  resultContainer.hidden = true;
+
+  card.append(toolbar, resultContainer);
+  shadow.appendChild(card);
+
+  let isLoading = false;
+  let copyResetTimer: number | undefined;
+
+  const renderLoadingState = (): void => {
+    resultContainer.replaceChildren();
+    resultContainer.hidden = false;
+
+    const loadingRow = document.createElement('div');
+    loadingRow.className = 'eh-loading';
+
+    const spinner = document.createElement('span');
+    spinner.className = 'eh-spinner eh-spinner-green';
+
+    const label = document.createElement('span');
+    label.textContent = 'Запрашиваем ответ у ИИ…';
+
+    loadingRow.append(spinner, label);
+    resultContainer.appendChild(loadingRow);
+  };
+
+  const renderErrorState = (errorMessage: string): void => {
+    resultContainer.replaceChildren();
+    resultContainer.hidden = false;
+
+    const errBox = document.createElement('div');
+    errBox.className = 'eh-error';
+    errBox.textContent = `Ошибка: ${errorMessage}`;
+    resultContainer.appendChild(errBox);
+  };
+
+  const renderSuccessState = (answer: string, provider: ProviderId, model: string): void => {
+    resultContainer.replaceChildren();
+    resultContainer.hidden = false;
+
+    const { shortAnswer, explanation } = splitAnswerAndExplanation(answer);
+
+    // Compact 1-line summary bar shown immediately
+    const summaryRow = document.createElement('div');
+    summaryRow.className = 'eh-summary-row';
+
+    const pill = document.createElement('span');
+    pill.className = 'eh-answer-pill';
+    pill.textContent = 'Ответ';
+
+    const shortEl = document.createElement('div');
+    shortEl.className = 'eh-short-answer';
+    appendInlineFormatted(shortEl, shortAnswer || answer);
+
+    const meta = document.createElement('div');
+    meta.className = 'eh-summary-meta';
+
+    const badge = document.createElement('span');
+    badge.className = 'eh-badge';
+    const providerName = PROVIDER_LABELS[provider] ?? provider;
+    badge.textContent = model ? `${providerName} · ${model}` : providerName;
+    meta.appendChild(badge);
+
+    summaryRow.append(pill, shortEl, meta);
+    resultContainer.appendChild(summaryRow);
+
+    // Optional expandable explanation block (collapsed by default)
+    if (explanation) {
+      let isExplanationOpen = false;
+
+      const explainBtn = document.createElement('button');
+      explainBtn.type = 'button';
+      explainBtn.className = 'eh-btn eh-btn-explain';
+      explainBtn.textContent = 'Пояснение ▾';
+      explainBtn.setAttribute('aria-expanded', 'false');
+
+      const explanationBox = document.createElement('div');
+      explanationBox.className = 'eh-explanation';
+      explanationBox.hidden = true;
+      explanationBox.appendChild(renderSafeMarkdown(explanation));
+
+      explainBtn.addEventListener('click', () => {
+        isExplanationOpen = !isExplanationOpen;
+        explanationBox.hidden = !isExplanationOpen;
+        explainBtn.textContent = isExplanationOpen ? 'Скрыть ▴' : 'Пояснение ▾';
+        explainBtn.setAttribute('aria-expanded', String(isExplanationOpen));
+      });
+
+      meta.appendChild(explainBtn);
+      resultContainer.appendChild(explanationBox);
+    }
+  };
+
+  const setAskButtonLoading = (loading: boolean): void => {
+    isLoading = loading;
+    askBtn.disabled = loading;
+    askBtn.textContent = loading ? 'Думаю…' : 'Спросить ИИ';
+  };
+
+  askBtn.addEventListener('click', async () => {
+    if (isLoading) return;
+
+    setAskButtonLoading(true);
+    renderLoadingState();
+
+    try {
+      const settings = await loadSettings();
+      const question = await parseQuestionElement(queEl, settings.includeImages);
+      const promptText = buildQuestionPrompt(question);
+
+      const message: AskAiMessage = {
+        type: 'ASK_AI',
+        payload: { question, promptText },
+      };
+
+      const response = (await browser.runtime.sendMessage(message)) as
+        | AskAiResponse
+        | undefined;
+
+      if (!response) {
+        renderErrorState(
+          'Фоновый сервис расширения не ответил. Попробуйте перезагрузить страницу или проверить настройки.',
+        );
+        return;
+      }
+
+      if (!response.ok) {
+        renderErrorState(response.error || 'Неизвестная ошибка провайдера ИИ.');
+        return;
+      }
+
+      renderSuccessState(response.answer, response.provider, response.model);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      renderErrorState(msg || 'Не удалось выполнить запрос к ИИ.');
+    } finally {
+      setAskButtonLoading(false);
+    }
+  });
+
+  chatGptBtn.addEventListener('click', async () => {
+    try {
+      const question = await parseQuestionElement(queEl, false);
+      const promptText = buildQuestionPrompt(question);
+      const url = buildChatGptUrl(promptText);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      renderErrorState(`Не удалось открыть ChatGPT: ${msg}`);
+    }
+  });
+
+  copyBtn.addEventListener('click', async () => {
+    try {
+      const question = await parseQuestionElement(queEl, false);
+      const promptText = buildQuestionPrompt(question);
+      await copyTextToClipboard(promptText);
+
+      copyBtn.textContent = 'Скопировано!';
+      if (copyResetTimer !== undefined) {
+        window.clearTimeout(copyResetTimer);
+      }
+      copyResetTimer = window.setTimeout(() => {
+        copyBtn.textContent = 'Копировать промпт';
+        copyResetTimer = undefined;
+      }, 1800);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      renderErrorState(`Не удалось скопировать промпт: ${msg}`);
+    }
+  });
+}
