@@ -242,6 +242,30 @@
 
           <div class="field">
             <div class="label-row">
+              <label for="context-profile-select">Профиль контекста (.md)</label>
+              <div class="inline-actions">
+                <button type="button" id="upload-md-btn" class="link-btn">
+                  Загрузить .md
+                </button>
+                <button type="button" id="delete-profile-btn" class="link-btn link-danger" hidden>
+                  Удалить
+                </button>
+              </div>
+            </div>
+            <select id="context-profile-select" name="activeContextProfileId">
+              <option value="">Без профиля (вручную)</option>
+            </select>
+            <input
+              id="upload-md-input"
+              type="file"
+              accept=".md,.markdown,.txt,text/markdown,text/plain"
+              multiple
+              hidden
+            />
+          </div>
+
+          <div class="field">
+            <div class="label-row">
               <label for="context-notes">
                 Контекст темы / конспект <span class="optional">(необязательно)</span>
               </label>
@@ -253,8 +277,14 @@
               id="context-notes"
               rows="3"
               spellcheck="true"
-              placeholder="Вставьте сюда ключевые формулы, определения или заметки по текущей теме..."
+              placeholder="Вставьте сюда ключевые формулы, определения или загрузите .md-файл выше..."
             ></textarea>
+            <div class="context-meta-row">
+              <span id="context-size-label" class="hint">0 символов · 0.0 КБ</span>
+              <span id="context-size-warning" class="size-warning" hidden>
+                Большой файл (&gt; 25 КБ) может замедлять ответ или превышать лимит локальных моделей
+              </span>
+            </div>
           </div>
 
           <div class="field">

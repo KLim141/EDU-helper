@@ -267,6 +267,35 @@ textarea {
   text-decoration: underline;
 }
 
+.link-danger {
+  color: #b91c1c;
+}
+
+.link-danger:hover {
+  color: #991b1b;
+}
+
+.inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.context-meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.size-warning {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  padding: 4px 7px;
+}
+
 .footer {
   display: flex;
   align-items: center;

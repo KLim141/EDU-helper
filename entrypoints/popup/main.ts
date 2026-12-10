@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SYSTEM_PROMPT,
   type ClearHistoryMessage,
+  type ContextProfile,
   type ExtensionSettings,
   type HistoryWindowSize,
   type ProviderId,
@@ -10,6 +11,8 @@ import {
   type TestConnectionResponse,
   type ThinkingLevel,
 } from '../../src/shared/types';
+
+const LARGE_CONTEXT_BYTES = 25 * 1024;
 
 function getElement<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -60,10 +63,20 @@ async function initPopup(): Promise<void> {
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
   const clearHistoryBtn = getElement<HTMLButtonElement>('clear-history-btn');
+  const contextProfileSelect = getElement<HTMLSelectElement>('context-profile-select');
+  const uploadMdBtn = getElement<HTMLButtonElement>('upload-md-btn');
+  const uploadMdInput = getElement<HTMLInputElement>('upload-md-input');
+  const deleteProfileBtn = getElement<HTMLButtonElement>('delete-profile-btn');
   const contextNotesTextarea = getElement<HTMLTextAreaElement>('context-notes');
+  const contextSizeLabel = getElement<HTMLSpanElement>('context-size-label');
+  const contextSizeWarning = getElement<HTMLSpanElement>('context-size-warning');
   const clearContextBtn = getElement<HTMLButtonElement>('clear-context-btn');
   const systemPromptTextarea = getElement<HTMLTextAreaElement>('system-prompt');
   const resetPromptBtn = getElement<HTMLButtonElement>('reset-prompt-btn');
+
+  let contextProfiles: ContextProfile[] = [];
+  let activeContextProfileId = '';
+  let manualContextNotes = '';
 
   const saveBtn = getElement<HTMLButtonElement>('save-btn');
   const testBtn = getElement<HTMLButtonElement>('test-btn');
@@ -106,6 +119,60 @@ async function initPopup(): Promise<void> {
     }
   };
 
+  const updateContextSizeIndicator = (): void => {
+    const text = contextNotesTextarea.value;
+    const chars = text.length;
+    const bytes = new TextEncoder().encode(text).length;
+    const kb = (bytes / 1024).toFixed(1);
+    contextSizeLabel.textContent = `${chars.toLocaleString('ru-RU')} символов · ${kb} КБ`;
+    contextSizeWarning.hidden = bytes <= LARGE_CONTEXT_BYTES;
+  };
+
+  const persistCurrentTextareaToState = (): void => {
+    if (activeContextProfileId) {
+      const profile = contextProfiles.find((p) => p.id === activeContextProfileId);
+      if (profile) {
+        profile.content = contextNotesTextarea.value;
+        profile.updatedAt = Date.now();
+      }
+    } else {
+      manualContextNotes = contextNotesTextarea.value;
+    }
+  };
+
+  const renderProfileSelect = (): void => {
+    contextProfileSelect.replaceChildren();
+
+    const noneOption = document.createElement('option');
+    noneOption.value = '';
+    noneOption.textContent = 'Без профиля (вручную)';
+    contextProfileSelect.appendChild(noneOption);
+
+    for (const profile of contextProfiles) {
+      const opt = document.createElement('option');
+      opt.value = profile.id;
+      opt.textContent = profile.name;
+      contextProfileSelect.appendChild(opt);
+    }
+
+    const exists = contextProfiles.some((p) => p.id === activeContextProfileId);
+    if (!exists) {
+      activeContextProfileId = '';
+    }
+    contextProfileSelect.value = activeContextProfileId;
+    deleteProfileBtn.hidden = !activeContextProfileId;
+  };
+
+  const syncTextareaFromActiveProfile = (): void => {
+    if (activeContextProfileId) {
+      const profile = contextProfiles.find((p) => p.id === activeContextProfileId);
+      contextNotesTextarea.value = profile ? profile.content : '';
+    } else {
+      contextNotesTextarea.value = manualContextNotes;
+    }
+    updateContextSizeIndicator();
+  };
+
   const applySettingsToForm = (settings: ExtensionSettings): void => {
     providerSelect.value = settings.provider;
     geminiApiKeyInput.value = settings.geminiApiKey;
@@ -121,7 +188,11 @@ async function initPopup(): Promise<void> {
 
     includeImagesCheckbox.checked = settings.includeImages;
     historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
-    contextNotesTextarea.value = settings.contextNotes ?? '';
+    manualContextNotes = settings.contextNotes ?? '';
+    contextProfiles = (settings.contextProfiles ?? []).map((p) => ({ ...p }));
+    activeContextProfileId = settings.activeContextProfileId ?? '';
+    renderProfileSelect();
+    syncTextareaFromActiveProfile();
     systemPromptTextarea.value = settings.systemPrompt;
 
     syncProviderVisibility(settings.provider);
@@ -170,6 +241,73 @@ async function initPopup(): Promise<void> {
 
   clearContextBtn.addEventListener('click', () => {
     contextNotesTextarea.value = '';
+    persistCurrentTextareaToState();
+    updateContextSizeIndicator();
+  });
+
+  contextNotesTextarea.addEventListener('input', () => {
+    persistCurrentTextareaToState();
+    updateContextSizeIndicator();
+  });
+
+  contextProfileSelect.addEventListener('change', () => {
+    persistCurrentTextareaToState();
+    activeContextProfileId = contextProfileSelect.value;
+    deleteProfileBtn.hidden = !activeContextProfileId;
+    syncTextareaFromActiveProfile();
+  });
+
+  uploadMdBtn.addEventListener('click', () => {
+    uploadMdInput.click();
+  });
+
+  uploadMdInput.addEventListener('change', async () => {
+    const files = Array.from(uploadMdInput.files ?? []);
+    uploadMdInput.value = '';
+    if (files.length === 0) return;
+
+    persistCurrentTextareaToState();
+
+    let lastProfileId = activeContextProfileId;
+    for (const file of files) {
+      const content = await file.text();
+      const cleanName = file.name.replace(/\.(md|markdown|txt)$/i, '').trim() || file.name;
+      const existing = contextProfiles.find(
+        (p) => p.name.toLowerCase() === cleanName.toLowerCase(),
+      );
+      if (existing) {
+        existing.name = cleanName;
+        existing.content = content;
+        existing.updatedAt = Date.now();
+        lastProfileId = existing.id;
+      } else {
+        const newProfile: ContextProfile = {
+          id: `profile_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: cleanName,
+          content,
+          updatedAt: Date.now(),
+        };
+        contextProfiles.push(newProfile);
+        lastProfileId = newProfile.id;
+      }
+    }
+
+    activeContextProfileId = lastProfileId;
+    renderProfileSelect();
+    syncTextareaFromActiveProfile();
+    showToast(
+      files.length === 1 ? 'Файл загружен (нажмите «Сохранить»)' : `Загружено файлов: ${files.length}`,
+      'success',
+    );
+  });
+
+  deleteProfileBtn.addEventListener('click', () => {
+    if (!activeContextProfileId) return;
+    contextProfiles = contextProfiles.filter((p) => p.id !== activeContextProfileId);
+    activeContextProfileId = '';
+    renderProfileSelect();
+    syncTextareaFromActiveProfile();
+    showToast('Профиль удалён (нажмите «Сохранить»)', 'success');
   });
 
   clearHistoryBtn.addEventListener('click', async () => {
@@ -184,6 +322,8 @@ async function initPopup(): Promise<void> {
   });
 
   const collectSettingsFromForm = (): ExtensionSettings => {
+    persistCurrentTextareaToState();
+
     const provider: ProviderId = isProviderId(providerSelect.value)
       ? providerSelect.value
       : DEFAULT_SETTINGS.provider;
@@ -206,7 +346,9 @@ async function initPopup(): Promise<void> {
       claudeModel: claudeModelInput.value.trim() || DEFAULT_SETTINGS.claudeModel,
       includeImages: includeImagesCheckbox.checked,
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
-      contextNotes: contextNotesTextarea.value.trim(),
+      contextNotes: manualContextNotes.trim(),
+      contextProfiles: contextProfiles.map((p) => ({ ...p })),
+      activeContextProfileId,
       systemPrompt: systemPromptTextarea.value.trim() || DEFAULT_SYSTEM_PROMPT,
     };
   };

@@ -41,5 +41,5 @@
 - [x] Add follow-up question input inside the expanded explanation panel
 
 ## Stage 7 — Subject Context Profiles (`.md` files)
-- [ ] Align on `.md` profile import/switching UX
-- [ ] Implement `.md` subject context profiles in popup and storage
+- [x] Align on `.md` profile import/switching UX
+- [x] Implement `.md` subject context profiles in popup and storage

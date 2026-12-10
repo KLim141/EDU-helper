@@ -1,8 +1,19 @@
 import type { ExtensionSettings, ParsedQuestion } from './types';
 
+export function getActiveContextText(settings: ExtensionSettings): string {
+  const activeId = settings.activeContextProfileId;
+  if (activeId) {
+    const profile = (settings.contextProfiles ?? []).find((p) => p.id === activeId);
+    if (profile) {
+      return profile.content.trim();
+    }
+  }
+  return (settings.contextNotes ?? '').trim();
+}
+
 export function buildEffectiveSystemPrompt(settings: ExtensionSettings): string {
   const base = settings.systemPrompt.trim();
-  const context = settings.contextNotes.trim();
+  const context = getActiveContextText(settings);
   if (!context) return base;
   return base
     ? `${base}\n\nДополнительный контекст / конспект по теме:\n${context}`

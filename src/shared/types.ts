@@ -7,6 +7,13 @@ export interface ChatTurn {
   assistant: string;
 }
 
+export interface ContextProfile {
+  id: string;
+  name: string;
+  content: string;
+  updatedAt: number;
+}
+
 export interface ExtensionSettings {
   provider: ProviderId;
   // Gemini (Google AI Studio)
@@ -23,6 +30,8 @@ export interface ExtensionSettings {
   // Shared prompt & context settings
   systemPrompt: string;
   contextNotes: string;
+  contextProfiles: ContextProfile[];
+  activeContextProfileId: string;
   historyWindowSize: HistoryWindowSize;
   includeImages: boolean;
 }
@@ -44,6 +53,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   claudeModel: 'claude-3-5-sonnet-latest',
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   contextNotes: '',
+  contextProfiles: [],
+  activeContextProfileId: '',
   historyWindowSize: 0,
   includeImages: true,
 };
