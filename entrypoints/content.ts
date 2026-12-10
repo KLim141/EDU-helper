@@ -1,5 +1,9 @@
 import { findQuestionElements } from '../src/moodle/parser';
-import { mountQuestionWidget } from '../src/moodle/widget';
+import {
+  applyWidgetsVisibility,
+  isQuestionMounted,
+  mountQuestionWidget,
+} from '../src/moodle/widget';
 import {
   loadWidgetsHidden,
   saveWidgetsHidden,
@@ -8,16 +12,10 @@ import {
 
 const MUTATION_DEBOUNCE_MS = 50;
 
-function applyWidgetsVisibility(hidden: boolean): void {
-  const hosts = document.querySelectorAll<HTMLElement>('.edu-helper-host');
-  for (const host of hosts) {
-    host.style.display = hidden ? 'none' : '';
-  }
-}
-
 function mountAllQuestions(root: ParentNode = document, hidden = false): void {
   const questions = findQuestionElements(root);
   for (const queEl of questions) {
+    if (isQuestionMounted(queEl)) continue;
     mountQuestionWidget(queEl);
   }
   if (hidden) {

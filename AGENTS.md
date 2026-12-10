@@ -14,7 +14,7 @@ Extracts question content (text, options, MathJax/LaTeX formulas, images) on cli
 - **Typecheck**: `npm.cmd run compile`
 
 ## Architecture
-- `entrypoints/content.ts` — Content script injected on `https://edu.stankin.ru/*`. Finds question blocks, mounts Shadow DOM UI widgets, handles button clicks and prompt copy / `chatgpt.com/?q=...` launch.
+- `entrypoints/content.ts` — Content script injected on `https://edu.stankin.ru/*`. Finds question blocks, mounts Shadow DOM UI widgets, handles button clicks and prompt copy.
 - `entrypoints/background.ts` — Background service worker. Performs all AI API HTTP requests (avoids CORS issues and keeps API keys out of page context).
 - `entrypoints/popup/` — Settings UI (provider selection, model name, API key / base URL, custom system prompt).
 - `src/moodle/` — DOM parser for Moodle / СЭО 3KL questions (text, choices, LaTeX/MathJax, authenticated `/pluginfile.php` images via `fetch(..., { credentials: "include" })`).

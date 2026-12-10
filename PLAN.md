@@ -13,7 +13,7 @@
 ## Stage 2 — Moodle Parser & Shadow DOM UI
 - [x] Implement Moodle / СЭО 3KL question parser (`src/moodle/parser.ts`): text, options, MathJax/LaTeX formulas
 - [x] Implement authenticated image fetcher for `/pluginfile.php/...` (`credentials: "include"` → base64)
-- [x] Mount Shadow DOM widget under each question: «Спросить ИИ», «Открыть в ChatGPT», «Копировать промпт», collapsible answer box
+- [x] Mount Shadow DOM widget under each question: «Спросить ИИ», «Копировать промпт», collapsible answer box
 
 ## Stage 3 — AI Providers & Popup Settings
 - [x] Define unified provider interface & message protocol (`content` ↔ `background`)

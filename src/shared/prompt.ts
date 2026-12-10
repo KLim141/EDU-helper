@@ -52,11 +52,4 @@ export function buildQuestionPrompt(question: ParsedQuestion): string {
   return parts.join('\n').trim();
 }
 
-export function buildChatGptUrl(promptText: string): string {
-  const maxLen = 4000;
-  const trimmed =
-    promptText.length > maxLen
-      ? `${promptText.slice(0, maxLen)}\n...(обрезано из-за длины URL)`
-      : promptText;
-  return `https://chatgpt.com/?q=${encodeURIComponent(trimmed)}`;
-}
+

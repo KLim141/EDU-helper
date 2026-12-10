@@ -27,6 +27,7 @@ const KNOWN_QUESTION_TYPES = [
 const MAX_IMAGES = 4;
 const MIN_IMAGE_DIMENSION = 32;
 let fallbackIdCounter = 0;
+const questionIdMap = new WeakMap<HTMLElement, string>();
 
 /**
  * Finds top-level Moodle question containers (`.que`) within `root`,
@@ -54,11 +55,13 @@ function getOrCreateQuestionId(queEl: HTMLElement): string {
   if (queEl.id && queEl.id.trim().length > 0) {
     return queEl.id.trim();
   }
-  if (!queEl.dataset.eduHelperQid) {
+  let id = questionIdMap.get(queEl);
+  if (!id) {
     fallbackIdCounter += 1;
-    queEl.dataset.eduHelperQid = `edu-helper-q-${fallbackIdCounter}`;
+    id = `edu-helper-q-${fallbackIdCounter}`;
+    questionIdMap.set(queEl, id);
   }
-  return queEl.dataset.eduHelperQid;
+  return id;
 }
 
 function inferQuestionType(queEl: HTMLElement): string {
@@ -338,6 +341,28 @@ async function fetchImageAsBase64(url: string): Promise<{ mimeType: string; base
   };
 }
 
+/**
+ * Rasterizes an already-loaded <img> via canvas so no extra network request
+ * is made (the page itself has loaded this image). Falls back to fetch below
+ * if the canvas is tainted or the image never decoded.
+ */
+async function imgToBase64(img: HTMLImageElement): Promise<{ mimeType: string; base64: string }> {
+  if (!img.complete || (img.naturalWidth === 0 && img.naturalHeight === 0)) {
+    await new Promise<void>((resolve) => {
+      img.addEventListener('load', () => resolve(), { once: true });
+      img.addEventListener('error', () => resolve(), { once: true });
+    });
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth || img.width || 1;
+  canvas.height = img.naturalHeight || img.height || 1;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D контекст недоступен.');
+  ctx.drawImage(img, 0, 0);
+  const dataUrl = canvas.toDataURL('image/png');
+  return { mimeType: 'image/png', base64: dataUrl.replace(/^data:image\/png;base64,/, '') };
+}
+
 async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
   const containers = [
     queEl.querySelector('.qtext'),
@@ -374,7 +399,7 @@ async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
   for (const img of candidates) {
     const url = img.currentSrc || img.src;
     try {
-      const { mimeType, base64 } = await fetchImageAsBase64(url);
+      const { mimeType, base64 } = await imgToBase64(img);
       extracted.push({
         url,
         alt: (img.alt ?? '').trim(),
@@ -382,7 +407,18 @@ async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
         base64,
       });
     } catch (err) {
-      console.warn('[EDU-helper] Failed to extract image:', url, err);
+      // Canvas path failed (tainted canvas, undecoded image) — fall back to fetch.
+      try {
+        const { mimeType, base64 } = await fetchImageAsBase64(url);
+        extracted.push({
+          url,
+          alt: (img.alt ?? '').trim(),
+          mimeType,
+          base64,
+        });
+      } catch (err2) {
+        console.warn('[EDU-helper] Failed to extract image:', url, err2);
+      }
     }
   }
 
