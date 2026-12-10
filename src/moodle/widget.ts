@@ -551,22 +551,28 @@ function waitAnimationFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-const SEND_TIMEOUT_MS = 60000;
+const SEND_TIMEOUT_MS = 135_000;
 
 /** sendMessage без таймаута висит вечно, если фон не ответил — ограничиваем ожидание. */
 function sendWithTimeout<T>(message: unknown): Promise<T> {
+  let timerId: number | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = window.setTimeout(
+      () =>
+        reject(
+          new Error('Фоновый сервис расширения не ответил за 135 секунд.'),
+        ),
+      SEND_TIMEOUT_MS,
+    );
+  });
   return Promise.race([
     browser.runtime.sendMessage(message) as Promise<T>,
-    new Promise<never>((_, reject) =>
-      window.setTimeout(
-        () =>
-          reject(
-            new Error('Фоновый сервис расширения не ответил за 60 секунд.'),
-          ),
-        SEND_TIMEOUT_MS,
-      ),
-    ),
-  ]);
+    timeoutPromise,
+  ]).finally(() => {
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+    }
+  });
 }
 
 function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {

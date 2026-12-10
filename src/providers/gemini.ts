@@ -144,9 +144,12 @@ export async function askGemini(
           'Content-Type': 'application/json',
         },
         body: serializedBody,
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(120_000),
       });
     } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        throw new Error('Превышено время ожидания ответа от Gemini API (120 сек).');
+      }
       const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
       throw new Error(
         `Не удалось подключиться к Gemini API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,

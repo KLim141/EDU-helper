@@ -102,9 +102,12 @@ export async function askClaude(
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(120_000),
     });
   } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error('Превышено время ожидания ответа от Anthropic Claude API (120 сек).');
+    }
     const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
     throw new Error(
       `Не удалось подключиться к Anthropic Claude API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,

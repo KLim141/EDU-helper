@@ -139,9 +139,12 @@ export async function askOpenAiCompat(
         model,
         messages,
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(120_000),
     });
   } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error(`Превышено время ожидания ответа от ${endpoint} (120 сек).`);
+    }
     const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
     const isLocal =
       endpoint.includes('://localhost') || endpoint.includes('://127.0.0.1');
