@@ -1,4 +1,8 @@
 import type { ExtractedImage, ParsedQuestion } from '../shared/types';
+import {
+  convertHtmlTablesToMarkdown,
+  extractVisualPseudoTables,
+} from './tables';
 
 const KNOWN_QUESTION_TYPES = [
   'multichoiceset',
@@ -171,6 +175,9 @@ function extractCleanTextAndFormulas(container: Element, formulasAcc: string[]):
 
   // Remove remaining non-content tags
   clone.querySelectorAll('script, style, noscript').forEach((el) => el.remove());
+
+  // Convert real HTML <table> elements to Markdown tables (preserving formulas & empty cells)
+  convertHtmlTablesToMarkdown(clone);
 
   // Preserve line breaks for <br> and block elements
   clone.querySelectorAll('br').forEach((br) => {
@@ -445,7 +452,20 @@ export async function parseQuestionElement(
   const formulasAcc: string[] = [];
 
   const qtextEl = queEl.querySelector('.qtext') ?? queEl.querySelector('.formulation');
-  const text = qtextEl ? extractCleanTextAndFormulas(qtextEl, formulasAcc) : '';
+  let text = qtextEl ? extractCleanTextAndFormulas(qtextEl, formulasAcc) : '';
+
+  if (qtextEl && /(?:\u00a0 ?){3,}/.test(qtextEl.textContent ?? '')) {
+    const pseudo = extractVisualPseudoTables(qtextEl);
+    if (pseudo && pseudo.tables.length > 0) {
+      const hasFormulasOrHtmlTables =
+        formulasAcc.length > 0 || Boolean(qtextEl.querySelector('table'));
+      if (!hasFormulasOrHtmlTables) {
+        text = pseudo.fullText;
+      } else {
+        text = `${text}\n\nТаблица (по расположению на странице):\n${pseudo.tables.join('\n\n')}`;
+      }
+    }
+  }
 
   const options = extractOptions(queEl, formulasAcc);
 
