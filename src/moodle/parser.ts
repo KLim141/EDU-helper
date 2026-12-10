@@ -347,11 +347,16 @@ async function fetchImageAsBase64(url: string): Promise<{ mimeType: string; base
  * if the canvas is tainted or the image never decoded.
  */
 async function imgToBase64(img: HTMLImageElement): Promise<{ mimeType: string; base64: string }> {
-  if (!img.complete || (img.naturalWidth === 0 && img.naturalHeight === 0)) {
+  if (!img.complete) {
     await new Promise<void>((resolve) => {
-      img.addEventListener('load', () => resolve(), { once: true });
-      img.addEventListener('error', () => resolve(), { once: true });
+      const done = () => resolve();
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+      window.setTimeout(done, 5000);
     });
+  }
+  if (img.naturalWidth === 0 || img.naturalHeight === 0) {
+    throw new Error('Изображение без внутреннего размера (битое или пустое).');
   }
   const canvas = document.createElement('canvas');
   canvas.width = img.naturalWidth || img.width || 1;
