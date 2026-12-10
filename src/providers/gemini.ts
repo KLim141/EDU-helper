@@ -14,8 +14,16 @@ const GEMINI_25_BUDGET_BY_LEVEL: Record<ThinkingLevel, number> = {
   HIGH: 4096,
 };
 
+const MAX_OUTPUT_TOKENS_BY_LEVEL: Record<ThinkingLevel, number> = {
+  MINIMAL: 512,
+  LOW: 1024,
+  MEDIUM: 2048,
+  HIGH: 8192,
+};
+
 interface GeminiPart {
   text?: string;
+  thought?: boolean;
 }
 
 interface GeminiResponse {
@@ -88,16 +96,20 @@ export async function askGemini(
     }
   }
 
+  const level: ThinkingLevel = settings.geminiThinkingLevel || 'LOW';
   const generationConfig: Record<string, unknown> = {
-    maxOutputTokens: 512,
+    maxOutputTokens: MAX_OUTPUT_TOKENS_BY_LEVEL[level] ?? 1024,
   };
 
-  const level: ThinkingLevel = settings.geminiThinkingLevel || 'LOW';
   if (/^gemini-[3-9]/i.test(model)) {
-    generationConfig.thinkingConfig = { thinkingLevel: level };
+    generationConfig.thinkingConfig = {
+      thinkingLevel: level,
+      includeThoughts: false,
+    };
   } else if (/^gemini-2\.5-/i.test(model)) {
     generationConfig.thinkingConfig = {
       thinkingBudget: GEMINI_25_BUDGET_BY_LEVEL[level] ?? 256,
+      includeThoughts: false,
     };
   }
 
@@ -168,7 +180,8 @@ export async function askGemini(
 
   const candidate = data.candidates?.[0];
   const answer = (candidate?.content?.parts ?? [])
-    .map((part) => (typeof part.text === 'string' ? part.text : ''))
+    .filter((part) => !part.thought && typeof part.text === 'string')
+    .map((part) => part.text ?? '')
     .filter(Boolean)
     .join('\n')
     .trim();
