@@ -71,11 +71,20 @@ function inferQuestionType(queEl: HTMLElement): string {
 }
 
 function normalizeWhitespace(raw: string): string {
-  return raw
-    .replace(/\u00a0/g, ' ')
+  const hasPseudoTableSpacing = /(?:\u00a0 ?){3,}/.test(raw);
+  const normalizedLines = raw
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .map((line) => {
+      if (hasPseudoTableSpacing) {
+        // Preserve column alignment built with repeated &nbsp; (e.g. relational algebra tables)
+        const withSpaces = line.replace(/\u00a0/g, ' ').replace(/\t/g, '  ');
+        return withSpaces.replace(/[ ]+$/, '');
+      }
+      return line.replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+    });
+
+  return normalizedLines
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

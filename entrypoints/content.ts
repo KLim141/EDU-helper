@@ -1,5 +1,10 @@
 import { findQuestionElements } from '../src/moodle/parser';
 import { mountQuestionWidget } from '../src/moodle/widget';
+import {
+  loadWidgetsHidden,
+  saveWidgetsHidden,
+  WIDGETS_HIDDEN_STORAGE_KEY,
+} from '../src/shared/storage';
 
 const MUTATION_DEBOUNCE_MS = 50;
 
@@ -41,6 +46,11 @@ export default defineContentScript({
   runAt: 'document_start',
   main(ctx) {
     let widgetsHidden = false;
+
+    void loadWidgetsHidden().then((hidden) => {
+      widgetsHidden = hidden;
+      applyWidgetsVisibility(widgetsHidden);
+    });
 
     mountAllQuestions(document, widgetsHidden);
 
@@ -85,15 +95,29 @@ export default defineContentScript({
         event.preventDefault();
         widgetsHidden = !widgetsHidden;
         applyWidgetsVisibility(widgetsHidden);
+        void saveWidgetsHidden(widgetsHidden);
       }
     };
 
+    const onStorageChanged = (
+      changes: Record<string, { newValue?: unknown }>,
+      areaName: string,
+    ): void => {
+      if (areaName !== 'local') return;
+      const change = changes[WIDGETS_HIDDEN_STORAGE_KEY];
+      if (!change) return;
+      widgetsHidden = Boolean(change.newValue);
+      applyWidgetsVisibility(widgetsHidden);
+    };
+
     window.addEventListener('keydown', onKeyDown);
+    browser.storage.onChanged.addListener(onStorageChanged);
 
     ctx.onInvalidated(() => {
       observer.disconnect();
       document.removeEventListener('DOMContentLoaded', onDomReady);
       window.removeEventListener('keydown', onKeyDown);
+      browser.storage.onChanged.removeListener(onStorageChanged);
       if (debounceTimer !== undefined) {
         window.clearTimeout(debounceTimer);
       }

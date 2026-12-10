@@ -1,6 +1,7 @@
 import { buildChatGptUrl, buildQuestionPrompt } from '../shared/prompt';
 import { loadSettings } from '../shared/storage';
 import type { AskAiMessage, AskAiResponse, ProviderId } from '../shared/types';
+import { formatLatexInText } from './latex';
 import { parseQuestionElement } from './parser';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
@@ -370,13 +371,14 @@ function splitAnswerAndExplanation(rawText: string): {
  * Uses only textNode / textContent — never innerHTML.
  */
 function appendInlineFormatted(parent: HTMLElement, text: string): void {
+  const formatted = formatLatexInText(text);
   const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = tokenRegex.exec(text)) !== null) {
+  while ((match = tokenRegex.exec(formatted)) !== null) {
     if (match.index > lastIndex) {
-      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      parent.appendChild(document.createTextNode(formatted.slice(lastIndex, match.index)));
     }
 
     const token = match[0];
@@ -393,8 +395,8 @@ function appendInlineFormatted(parent: HTMLElement, text: string): void {
     lastIndex = match.index + token.length;
   }
 
-  if (lastIndex < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+  if (lastIndex < formatted.length) {
+    parent.appendChild(document.createTextNode(formatted.slice(lastIndex)));
   }
 }
 

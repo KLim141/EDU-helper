@@ -6,6 +6,9 @@ import type {
   ChatTurn,
   ClearHistoryMessage,
   ClearHistoryResponse,
+  ParsedQuestion,
+  TestConnectionMessage,
+  TestConnectionResponse,
 } from '../src/shared/types';
 
 let questionHistory: ChatTurn[] = [];
@@ -29,6 +32,55 @@ function isClearHistoryMessage(message: unknown): message is ClearHistoryMessage
     typeof message === 'object' &&
     (message as Partial<ClearHistoryMessage>).type === 'CLEAR_HISTORY'
   );
+}
+
+function isTestConnectionMessage(message: unknown): message is TestConnectionMessage {
+  return (
+    Boolean(message) &&
+    typeof message === 'object' &&
+    (message as Partial<TestConnectionMessage>).type === 'TEST_CONNECTION' &&
+    Boolean((message as Partial<TestConnectionMessage>).payload?.settings)
+  );
+}
+
+async function handleTestConnection(
+  message: TestConnectionMessage,
+): Promise<TestConnectionResponse> {
+  const startedAt = Date.now();
+  try {
+    const testSettings = {
+      ...message.payload.settings,
+      systemPrompt: 'Ответь одним словом: OK',
+      contextNotes: '',
+      includeImages: false,
+    };
+    const dummyQuestion: ParsedQuestion = {
+      id: 'ping',
+      numberLabel: '',
+      questionType: 'ping',
+      text: 'ping',
+      options: [],
+      formulas: [],
+      images: [],
+    };
+    const result = await askConfiguredProvider(dummyQuestion, 'ping', testSettings, []);
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      provider: result.provider,
+      model: result.model,
+    };
+  } catch (err) {
+    const error =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Не удалось подключиться к провайдеру.';
+    return {
+      ok: false,
+      error,
+      latencyMs: Date.now() - startedAt,
+    };
+  }
 }
 
 async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
@@ -79,6 +131,10 @@ export default defineBackground(() => {
       questionHistory = [];
       const res: ClearHistoryResponse = { ok: true, clearedCount };
       return Promise.resolve(res);
+    }
+
+    if (isTestConnectionMessage(message)) {
+      return handleTestConnection(message);
     }
 
     if (isAskAiMessage(message)) {

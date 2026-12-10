@@ -30,10 +30,10 @@
 - [x] Make initial MVP Git commit
 
 ## Stage 5 — Speed, Parsing & UX Improvements
-- [ ] Persist `Alt+E` visibility state across page navigations (`storage.local`)
-- [ ] Add «Проверить подключение» button with response latency (ms) in popup
-- [ ] Lightweight zero-dependency LaTeX formatter for explanation blocks
-- [ ] Preserve whitespace-aligned pseudo-tables (`&nbsp;`) in `src/moodle/parser.ts`
+- [x] Persist `Alt+E` visibility state across page navigations (`storage.local`)
+- [x] Add «Проверить подключение» button with response latency (ms) in popup
+- [x] Lightweight zero-dependency LaTeX formatter for explanation blocks
+- [x] Preserve whitespace-aligned pseudo-tables (`&nbsp;`) in `src/moodle/parser.ts`
 
 ## Stage 6 — Interactive Widget Actions
 - [ ] Add «Глубже (HIGH)» re-ask button next to «Пояснение»

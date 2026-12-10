@@ -82,6 +82,26 @@ export interface ClearHistoryResponse {
   clearedCount: number;
 }
 
+export interface TestConnectionMessage {
+  type: 'TEST_CONNECTION';
+  payload: {
+    settings: ExtensionSettings;
+  };
+}
+
+export type TestConnectionResponse =
+  | {
+      ok: true;
+      latencyMs: number;
+      provider: ProviderId;
+      model: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      latencyMs: number;
+    };
+
 export interface AskAiSuccessResponse {
   ok: true;
   answer: string;

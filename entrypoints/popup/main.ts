@@ -6,6 +6,8 @@ import {
   type ExtensionSettings,
   type HistoryWindowSize,
   type ProviderId,
+  type TestConnectionMessage,
+  type TestConnectionResponse,
   type ThinkingLevel,
 } from '../../src/shared/types';
 
@@ -64,6 +66,7 @@ async function initPopup(): Promise<void> {
   const resetPromptBtn = getElement<HTMLButtonElement>('reset-prompt-btn');
 
   const saveBtn = getElement<HTMLButtonElement>('save-btn');
+  const testBtn = getElement<HTMLButtonElement>('test-btn');
   const saveToast = getElement<HTMLSpanElement>('save-toast');
 
   const providerSections = Array.from(
@@ -180,37 +183,70 @@ async function initPopup(): Promise<void> {
     }
   });
 
+  const collectSettingsFromForm = (): ExtensionSettings => {
+    const provider: ProviderId = isProviderId(providerSelect.value)
+      ? providerSelect.value
+      : DEFAULT_SETTINGS.provider;
+
+    const geminiThinkingLevel: ThinkingLevel = isThinkingLevel(
+      geminiThinkingSelect.value,
+    )
+      ? geminiThinkingSelect.value
+      : DEFAULT_SETTINGS.geminiThinkingLevel;
+
+    return {
+      provider,
+      geminiApiKey: geminiApiKeyInput.value.trim(),
+      geminiModel: geminiModelInput.value.trim() || DEFAULT_SETTINGS.geminiModel,
+      geminiThinkingLevel,
+      openaiBaseUrl: openaiBaseUrlInput.value.trim() || DEFAULT_SETTINGS.openaiBaseUrl,
+      openaiApiKey: openaiApiKeyInput.value.trim(),
+      openaiModel: openaiModelInput.value.trim() || DEFAULT_SETTINGS.openaiModel,
+      claudeApiKey: claudeApiKeyInput.value.trim(),
+      claudeModel: claudeModelInput.value.trim() || DEFAULT_SETTINGS.claudeModel,
+      includeImages: includeImagesCheckbox.checked,
+      historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
+      contextNotes: contextNotesTextarea.value.trim(),
+      systemPrompt: systemPromptTextarea.value.trim() || DEFAULT_SYSTEM_PROMPT,
+    };
+  };
+
+  testBtn.addEventListener('click', async () => {
+    testBtn.disabled = true;
+    testBtn.textContent = 'Проверка…';
+    try {
+      const msg: TestConnectionMessage = {
+        type: 'TEST_CONNECTION',
+        payload: { settings: collectSettingsFromForm() },
+      };
+      const res = (await browser.runtime.sendMessage(msg)) as
+        | TestConnectionResponse
+        | undefined;
+
+      if (!res) {
+        showToast('Нет ответа от background', 'error');
+        return;
+      }
+      if (res.ok) {
+        showToast(`OK · ${res.latencyMs} мс`, 'success');
+      } else {
+        showToast(res.error.slice(0, 60), 'error');
+      }
+    } catch (error) {
+      console.error('[EDU-helper] Connection test failed:', error);
+      showToast('Ошибка проверки', 'error');
+    } finally {
+      testBtn.disabled = false;
+      testBtn.textContent = 'Проверить';
+    }
+  });
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     saveBtn.disabled = true;
 
     try {
-      const provider: ProviderId = isProviderId(providerSelect.value)
-        ? providerSelect.value
-        : DEFAULT_SETTINGS.provider;
-
-      const geminiThinkingLevel: ThinkingLevel = isThinkingLevel(
-        geminiThinkingSelect.value,
-      )
-        ? geminiThinkingSelect.value
-        : DEFAULT_SETTINGS.geminiThinkingLevel;
-
-      const updated: ExtensionSettings = {
-        provider,
-        geminiApiKey: geminiApiKeyInput.value.trim(),
-        geminiModel: geminiModelInput.value.trim() || DEFAULT_SETTINGS.geminiModel,
-        geminiThinkingLevel,
-        openaiBaseUrl: openaiBaseUrlInput.value.trim() || DEFAULT_SETTINGS.openaiBaseUrl,
-        openaiApiKey: openaiApiKeyInput.value.trim(),
-        openaiModel: openaiModelInput.value.trim() || DEFAULT_SETTINGS.openaiModel,
-        claudeApiKey: claudeApiKeyInput.value.trim(),
-        claudeModel: claudeModelInput.value.trim() || DEFAULT_SETTINGS.claudeModel,
-        includeImages: includeImagesCheckbox.checked,
-        historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
-        contextNotes: contextNotesTextarea.value.trim(),
-        systemPrompt: systemPromptTextarea.value.trim() || DEFAULT_SYSTEM_PROMPT,
-      };
-
+      const updated = collectSettingsFromForm();
       const saved = await saveSettings(updated);
       applySettingsToForm(saved);
       showToast('Сохранено!', 'success');
