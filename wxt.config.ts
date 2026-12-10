@@ -5,7 +5,7 @@ export default defineConfig({
     name: 'EDU-helper (STANKIN)',
     description: 'AI-помощник для образовательной среды edu.stankin.ru (Chrome & Firefox)',
     version: '0.1.0',
-    permissions: ['storage'],
+    permissions: ['storage', 'activeTab'],
     host_permissions: [
       'https://edu.stankin.ru/*',
       'https://generativelanguage.googleapis.com/*',

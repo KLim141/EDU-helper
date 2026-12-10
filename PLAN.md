@@ -36,9 +36,9 @@
 - [x] Preserve whitespace-aligned pseudo-tables (`&nbsp;`) in `src/moodle/parser.ts`
 
 ## Stage 6 — Interactive Widget Actions
-- [ ] Add «Глубже (HIGH)» re-ask button next to «Пояснение»
-- [ ] Add «Скрин вопроса» button (capture & crop `.que` block and send as image to AI)
-- [ ] Add follow-up question input inside the expanded explanation panel
+- [x] Add «Глубже (HIGH)» re-ask button next to «Пояснение»
+- [x] Add «Скрин вопроса» button (capture & crop `.que` block and send as image to AI)
+- [x] Add follow-up question input inside the expanded explanation panel
 
 ## Stage 7 — Subject Context Profiles (`.md` files)
 - [ ] Align on `.md` profile import/switching UX

@@ -3,6 +3,8 @@ import { loadSettings } from '../src/shared/storage';
 import type {
   AskAiMessage,
   AskAiResponse,
+  CaptureTabMessage,
+  CaptureTabResponse,
   ChatTurn,
   ClearHistoryMessage,
   ClearHistoryResponse,
@@ -32,6 +34,29 @@ function isClearHistoryMessage(message: unknown): message is ClearHistoryMessage
     typeof message === 'object' &&
     (message as Partial<ClearHistoryMessage>).type === 'CLEAR_HISTORY'
   );
+}
+
+function isCaptureTabMessage(message: unknown): message is CaptureTabMessage {
+  return (
+    Boolean(message) &&
+    typeof message === 'object' &&
+    (message as Partial<CaptureTabMessage>).type === 'CAPTURE_TAB'
+  );
+}
+
+async function handleCaptureTab(windowId?: number): Promise<CaptureTabResponse> {
+  try {
+    const dataUrl = await browser.tabs.captureVisibleTab(windowId, {
+      format: 'png',
+    });
+    return { ok: true, dataUrl };
+  } catch (err) {
+    const error =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Не удалось сделать скриншот вкладки.';
+    return { ok: false, error };
+  }
 }
 
 function isTestConnectionMessage(message: unknown): message is TestConnectionMessage {
@@ -85,28 +110,47 @@ async function handleTestConnection(
 
 async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
   try {
-    const settings = await loadSettings();
+    const baseSettings = await loadSettings();
+    const {
+      question,
+      promptText,
+      thinkingLevelOverride,
+      forceIncludeImages,
+      followUpHistory,
+    } = message.payload;
+
+    const settings = {
+      ...baseSettings,
+      geminiThinkingLevel: thinkingLevelOverride ?? baseSettings.geminiThinkingLevel,
+      includeImages: forceIncludeImages ? true : baseSettings.includeImages,
+    };
+
+    const isFollowUp = Array.isArray(followUpHistory) && followUpHistory.length > 0;
     const windowSize = settings.historyWindowSize ?? 0;
 
-    if (windowSize <= 0) {
+    let activeHistory: ChatTurn[] = [];
+    if (isFollowUp) {
+      activeHistory = followUpHistory;
+    } else if (windowSize <= 0) {
       questionHistory = [];
-    } else if (questionHistory.length >= windowSize) {
-      // Auto-reset history after N questions so context never bloats
-      questionHistory = [];
+    } else {
+      if (questionHistory.length >= windowSize) {
+        // Auto-reset history after N questions so context never bloats
+        questionHistory = [];
+      }
+      activeHistory = questionHistory;
     }
 
-    const activeHistory = windowSize > 0 ? questionHistory : [];
-
     const result = await askConfiguredProvider(
-      message.payload.question,
-      message.payload.promptText,
+      question,
+      promptText,
       settings,
       activeHistory,
     );
 
-    if (windowSize > 0) {
+    if (!isFollowUp && windowSize > 0) {
       questionHistory.push({
-        user: message.payload.promptText,
+        user: promptText,
         assistant: result.answer,
       });
     }
@@ -125,12 +169,17 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
 }
 
 export default defineBackground(() => {
-  browser.runtime.onMessage.addListener((message: unknown) => {
+  browser.runtime.onMessage.addListener(
+    (message: unknown, sender: { tab?: { windowId?: number } }) => {
     if (isClearHistoryMessage(message)) {
       const clearedCount = questionHistory.length;
       questionHistory = [];
       const res: ClearHistoryResponse = { ok: true, clearedCount };
       return Promise.resolve(res);
+    }
+
+    if (isCaptureTabMessage(message)) {
+      return handleCaptureTab(sender.tab?.windowId);
     }
 
     if (isTestConnectionMessage(message)) {

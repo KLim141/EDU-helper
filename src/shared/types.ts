@@ -70,8 +70,25 @@ export interface AskAiMessage {
   payload: {
     question: ParsedQuestion;
     promptText: string;
+    thinkingLevelOverride?: ThinkingLevel;
+    forceIncludeImages?: boolean;
+    followUpHistory?: ChatTurn[];
   };
 }
+
+export interface CaptureTabMessage {
+  type: 'CAPTURE_TAB';
+}
+
+export type CaptureTabResponse =
+  | {
+      ok: true;
+      dataUrl: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 
 export interface ClearHistoryMessage {
   type: 'CLEAR_HISTORY';

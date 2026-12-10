@@ -1,6 +1,16 @@
 import { buildChatGptUrl, buildQuestionPrompt } from '../shared/prompt';
 import { loadSettings } from '../shared/storage';
-import type { AskAiMessage, AskAiResponse, ProviderId } from '../shared/types';
+import type {
+  AskAiMessage,
+  AskAiResponse,
+  CaptureTabMessage,
+  CaptureTabResponse,
+  ChatTurn,
+  ExtractedImage,
+  ParsedQuestion,
+  ProviderId,
+  ThinkingLevel,
+} from '../shared/types';
 import { formatLatexInText } from './latex';
 import { parseQuestionElement } from './parser';
 
@@ -108,6 +118,21 @@ const WIDGET_STYLES = `
   color: #ffffff;
 }
 
+.eh-btn-mini {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #334155;
+  font-size: 12px;
+  padding: 3px 8px;
+  flex-shrink: 0;
+}
+
+.eh-btn-mini:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
 .eh-btn-explain {
   background: #ffffff;
   border-color: #b7d5b0;
@@ -199,7 +224,7 @@ const WIDGET_STYLES = `
 }
 
 .eh-short-answer {
-  flex: 1 1 200px;
+  flex: 1 1 180px;
   color: #333333;
   font-size: 14px;
   font-weight: 400;
@@ -223,8 +248,9 @@ const WIDGET_STYLES = `
 
 .eh-summary-meta {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -296,6 +322,61 @@ const WIDGET_STYLES = `
   line-height: 1.45;
   white-space: pre;
 }
+
+.eh-followup-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.eh-followup-thread:empty {
+  display: none;
+}
+
+.eh-followup-msg {
+  padding: 7px 10px;
+  border: 1px solid #e2e8f0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.eh-followup-msg-user {
+  background: #f8fafc;
+  border-left: 3px solid #94a3b8;
+  color: #334155;
+}
+
+.eh-followup-msg-ai {
+  background: #f3f8f1;
+  border-left: 3px solid #639d56;
+  color: #1f2937;
+}
+
+.eh-followup-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.eh-followup-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 0;
+  background: #ffffff;
+  color: #1f2937;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.eh-followup-input:focus {
+  border-color: #639d56;
+}
 `;
 
 /**
@@ -312,7 +393,6 @@ function splitAnswerAndExplanation(rawText: string): {
 
   const cleanShortLine = (text: string): string =>
     text
-      // Join stray newlines right before punctuation like "2\n) Неверно"
       .replace(/\s*\n+\s*([).,;:])/g, '$1')
       .replace(/\n+/g, ' ')
       .replace(/^\s*(?:\*{1,2})?(?:ответ|answer)\s*[:—-]\s*(?:\*{1,2})?\s*/i, '')
@@ -320,7 +400,6 @@ function splitAnswerAndExplanation(rawText: string): {
       .replace(/\s{2,}/g, ' ')
       .trim();
 
-  // Look for an explicit "Пояснение:" / "Объяснение:" / "Explanation:" section marker
   const explainMatch = /(?:^|\n)\s*(?:\*{1,2})?(?:пояснение|объяснение|обоснование|explanation)\s*[:—-]\s*(?:\*{1,2})?\s*/i.exec(
     normalized,
   );
@@ -334,8 +413,6 @@ function splitAnswerAndExplanation(rawText: string): {
     }
   }
 
-  // Fallback 1: if separated into paragraphs by a blank line and the first paragraph is concise,
-  // treat the entire first paragraph as the short answer (prevents splitting "**2\n) Неверно**")
   const paragraphs = normalized.split(/\n{2,}/);
   if (paragraphs.length >= 2) {
     const firstParaCleaned = cleanShortLine(paragraphs[0]);
@@ -347,7 +424,6 @@ function splitAnswerAndExplanation(rawText: string): {
     }
   }
 
-  // Fallback 2: first non-empty line is the short answer, the rest is the explanation
   const lines = normalized.split('\n');
   const firstIdx = lines.findIndex((line) => line.trim().length > 0);
   if (firstIdx === -1) {
@@ -366,10 +442,6 @@ function splitAnswerAndExplanation(rawText: string): {
   };
 }
 
-/**
- * Safely renders inline markdown subset (**bold** and `inline code`) into DOM nodes.
- * Uses only textNode / textContent — never innerHTML.
- */
 function appendInlineFormatted(parent: HTMLElement, text: string): void {
   const formatted = formatLatexInText(text);
   const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
@@ -400,10 +472,6 @@ function appendInlineFormatted(parent: HTMLElement, text: string): void {
   }
 }
 
-/**
- * Safely renders a markdown-like AI answer into DOM nodes (fenced code blocks,
- * paragraphs, line breaks, **bold**, and `inline code`). Zero innerHTML usage.
- */
 function renderSafeMarkdown(rawText: string): DocumentFragment {
   const fragment = document.createDocumentFragment();
   const normalized = rawText.replace(/\r\n?/g, '\n').trim();
@@ -470,6 +538,88 @@ async function copyTextToClipboard(text: string): Promise<void> {
   } finally {
     textarea.remove();
   }
+}
+
+function waitAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Не удалось декодировать скриншот вкладки.'));
+    img.src = dataUrl;
+  });
+}
+
+async function captureQuestionScreenshot(
+  queEl: HTMLElement,
+  host: HTMLElement,
+): Promise<ExtractedImage> {
+  const captureTarget =
+    (queEl.querySelector('.formulation') as HTMLElement | null) ?? queEl;
+
+  captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+
+  const prevVisibility = host.style.visibility;
+  host.style.visibility = 'hidden';
+
+  let response: CaptureTabResponse | undefined;
+  try {
+    // Wait two frames so the browser repaints without our widget visible
+    await waitAnimationFrame();
+    await waitAnimationFrame();
+
+    const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
+    response = (await browser.runtime.sendMessage(msg)) as
+      | CaptureTabResponse
+      | undefined;
+  } finally {
+    host.style.visibility = prevVisibility;
+  }
+
+  if (!response || !response.ok) {
+    throw new Error(response?.error ?? 'Не удалось захватить скриншот вкладки.');
+  }
+
+  const rect = captureTarget.getBoundingClientRect();
+  const fullImg = await loadImageFromDataUrl(response.dataUrl);
+  const scaleX = fullImg.naturalWidth / Math.max(1, window.innerWidth);
+  const scaleY = fullImg.naturalHeight / Math.max(1, window.innerHeight);
+
+  const sx = Math.max(0, Math.floor(rect.left * scaleX));
+  const sy = Math.max(0, Math.floor(rect.top * scaleY));
+  const sw = Math.min(
+    fullImg.naturalWidth - sx,
+    Math.max(1, Math.ceil(rect.width * scaleX)),
+  );
+  const sh = Math.min(
+    fullImg.naturalHeight - sy,
+    Math.max(1, Math.ceil(rect.height * scaleY)),
+  );
+
+  const maxOutWidth = 1400;
+  const outScale = sw > maxOutWidth ? maxOutWidth / sw : 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(sw * outScale));
+  canvas.height = Math.max(1, Math.round(sh * outScale));
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D контекст недоступен.');
+  }
+  ctx.drawImage(fullImg, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+  const croppedDataUrl = canvas.toDataURL('image/png');
+  const base64 = croppedDataUrl.replace(/^data:image\/png;base64,/, '');
+
+  return {
+    url: 'screenshot://question',
+    alt: 'Скриншот блока вопроса',
+    mimeType: 'image/png',
+    base64,
+  };
 }
 
 /**
@@ -543,8 +693,16 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
 
   let isLoading = false;
   let copyResetTimer: number | undefined;
+  let lastParsedQuestion: ParsedQuestion | null = null;
+  let localTurns: ChatTurn[] = [];
 
-  const renderLoadingState = (): void => {
+  const setAskButtonLoading = (loading: boolean): void => {
+    isLoading = loading;
+    askBtn.disabled = loading;
+    askBtn.textContent = loading ? 'Думаю…' : 'Спросить ИИ';
+  };
+
+  const renderLoadingState = (statusText = 'Запрашиваем ответ у ИИ…'): void => {
     resultContainer.replaceChildren();
     resultContainer.hidden = false;
 
@@ -555,7 +713,7 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
     spinner.className = 'eh-spinner eh-spinner-green';
 
     const label = document.createElement('span');
-    label.textContent = 'Запрашиваем ответ у ИИ…';
+    label.textContent = statusText;
 
     loadingRow.append(spinner, label);
     resultContainer.appendChild(loadingRow);
@@ -571,7 +729,92 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
     resultContainer.appendChild(errBox);
   };
 
-  const renderSuccessState = (answer: string, provider: ProviderId, model: string): void => {
+  const runAsk = async (options?: {
+    thinkingLevelOverride?: ThinkingLevel;
+    withScreenshot?: boolean;
+  }): Promise<void> => {
+    if (isLoading) return;
+
+    const isDeep = options?.thinkingLevelOverride === 'HIGH';
+    const isScreenshot = Boolean(options?.withScreenshot);
+
+    setAskButtonLoading(true);
+    renderLoadingState(
+      isScreenshot
+        ? 'Делаем скриншот вопроса и отправляем в ИИ…'
+        : isDeep
+          ? 'Переспрашиваем глубже (HIGH)…'
+          : 'Запрашиваем ответ у ИИ…',
+    );
+
+    try {
+      const settings = await loadSettings();
+      const question = await parseQuestionElement(
+        queEl,
+        isScreenshot ? false : settings.includeImages,
+      );
+
+      let promptText = buildQuestionPrompt(question);
+
+      if (isScreenshot) {
+        const screenshotImg = await captureQuestionScreenshot(queEl, host);
+        question.images = [screenshotImg];
+        promptText =
+          `${promptText}\n\n[К вопросу приложен скриншот блока задания — ориентируйся прежде всего на изображение, если текст/формулы/таблицы распарсились неточно.]`;
+      } else if (isDeep) {
+        promptText =
+          `${promptText}\n\n[Проверь решение максимально внимательно шаг за шагом перед итоговым ответом.]`;
+      }
+
+      lastParsedQuestion = question;
+
+      const message: AskAiMessage = {
+        type: 'ASK_AI',
+        payload: {
+          question,
+          promptText,
+          thinkingLevelOverride: options?.thinkingLevelOverride,
+          forceIncludeImages: isScreenshot,
+        },
+      };
+
+      const response = (await browser.runtime.sendMessage(message)) as
+        | AskAiResponse
+        | undefined;
+
+      if (!response) {
+        renderErrorState(
+          'Фоновый сервис расширения не ответил. Попробуйте перезагрузить страницу или проверить настройки.',
+        );
+        return;
+      }
+
+      if (!response.ok) {
+        renderErrorState(response.error || 'Неизвестная ошибка провайдера ИИ.');
+        return;
+      }
+
+      localTurns = [{ user: promptText, assistant: response.answer }];
+      renderSuccessState(
+        response.answer,
+        response.provider,
+        response.model,
+        isDeep ? 'HIGH' : isScreenshot ? 'Скрин' : undefined,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      renderErrorState(msg || 'Не удалось выполнить запрос к ИИ.');
+    } finally {
+      setAskButtonLoading(false);
+    }
+  };
+
+  const renderSuccessState = (
+    answer: string,
+    provider: ProviderId,
+    model: string,
+    modeTag?: string,
+  ): void => {
     resultContainer.replaceChildren();
     resultContainer.hidden = false;
 
@@ -595,84 +838,136 @@ export function mountQuestionWidget(queEl: HTMLElement): void {
     const badge = document.createElement('span');
     badge.className = 'eh-badge';
     const providerName = PROVIDER_LABELS[provider] ?? provider;
-    badge.textContent = model ? `${providerName} · ${model}` : providerName;
+    const baseLabel = model ? `${providerName} · ${model}` : providerName;
+    badge.textContent = modeTag ? `${baseLabel} · ${modeTag}` : baseLabel;
     meta.appendChild(badge);
 
-    summaryRow.append(pill, shortEl, meta);
-    resultContainer.appendChild(summaryRow);
+    // "Глубже" (HIGH effort re-ask) button
+    const deeperBtn = document.createElement('button');
+    deeperBtn.type = 'button';
+    deeperBtn.className = 'eh-btn eh-btn-mini';
+    deeperBtn.textContent = 'Глубже';
+    deeperBtn.title = 'Переспросить с максимальной глубиной рассуждений (HIGH)';
+    deeperBtn.addEventListener('click', () => {
+      void runAsk({ thinkingLevelOverride: 'HIGH' });
+    });
 
-    // Optional expandable explanation block (collapsed by default)
+    // "Скрин" (capture .que screenshot & send to AI) button
+    const screenshotBtn = document.createElement('button');
+    screenshotBtn.type = 'button';
+    screenshotBtn.className = 'eh-btn eh-btn-mini';
+    screenshotBtn.textContent = 'Скрин';
+    screenshotBtn.title = 'Отправить скриншот вопроса в ИИ (если текст/формулы спарсились криво)';
+    screenshotBtn.addEventListener('click', () => {
+      void runAsk({ withScreenshot: true });
+    });
+
+    // Expandable explanation + follow-up mini-chat
+    let isExplanationOpen = false;
+
+    const explainBtn = document.createElement('button');
+    explainBtn.type = 'button';
+    explainBtn.className = 'eh-btn eh-btn-explain';
+    explainBtn.textContent = 'Пояснение ▾';
+    explainBtn.setAttribute('aria-expanded', 'false');
+
+    const explanationBox = document.createElement('div');
+    explanationBox.className = 'eh-explanation';
+    explanationBox.hidden = true;
+
     if (explanation) {
-      let isExplanationOpen = false;
-
-      const explainBtn = document.createElement('button');
-      explainBtn.type = 'button';
-      explainBtn.className = 'eh-btn eh-btn-explain';
-      explainBtn.textContent = 'Пояснение ▾';
-      explainBtn.setAttribute('aria-expanded', 'false');
-
-      const explanationBox = document.createElement('div');
-      explanationBox.className = 'eh-explanation';
-      explanationBox.hidden = true;
       explanationBox.appendChild(renderSafeMarkdown(explanation));
-
-      explainBtn.addEventListener('click', () => {
-        isExplanationOpen = !isExplanationOpen;
-        explanationBox.hidden = !isExplanationOpen;
-        explainBtn.textContent = isExplanationOpen ? 'Скрыть ▴' : 'Пояснение ▾';
-        explainBtn.setAttribute('aria-expanded', String(isExplanationOpen));
-      });
-
-      meta.appendChild(explainBtn);
-      resultContainer.appendChild(explanationBox);
     }
+
+    const followUpThread = document.createElement('div');
+    followUpThread.className = 'eh-followup-thread';
+
+    const followUpForm = document.createElement('form');
+    followUpForm.className = 'eh-followup-form';
+
+    const followUpInput = document.createElement('input');
+    followUpInput.type = 'text';
+    followUpInput.className = 'eh-followup-input';
+    followUpInput.placeholder = 'Уточнить по этому вопросу…';
+    followUpInput.autocomplete = 'off';
+
+    const followUpSubmit = document.createElement('button');
+    followUpSubmit.type = 'submit';
+    followUpSubmit.className = 'eh-btn eh-btn-primary';
+    followUpSubmit.textContent = 'Спросить';
+
+    followUpForm.append(followUpInput, followUpSubmit);
+
+    let followUpBusy = false;
+    followUpForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const followUpText = followUpInput.value.trim();
+      if (!followUpText || followUpBusy || !lastParsedQuestion) return;
+
+      followUpBusy = true;
+      followUpInput.disabled = true;
+      followUpSubmit.disabled = true;
+      followUpSubmit.textContent = 'Думаю…';
+
+      const userBubble = document.createElement('div');
+      userBubble.className = 'eh-followup-msg eh-followup-msg-user';
+      userBubble.textContent = `Вы: ${followUpText}`;
+      followUpThread.appendChild(userBubble);
+      followUpInput.value = '';
+
+      try {
+        const msg: AskAiMessage = {
+          type: 'ASK_AI',
+          payload: {
+            question: { ...lastParsedQuestion, images: [] },
+            promptText: followUpText,
+            followUpHistory: localTurns,
+          },
+        };
+        const res = (await browser.runtime.sendMessage(msg)) as
+          | AskAiResponse
+          | undefined;
+
+        const aiBubble = document.createElement('div');
+        aiBubble.className = 'eh-followup-msg eh-followup-msg-ai';
+
+        if (!res || !res.ok) {
+          aiBubble.textContent = `Ошибка: ${res?.error ?? 'Нет ответа от ИИ.'}`;
+        } else {
+          localTurns.push({ user: followUpText, assistant: res.answer });
+          aiBubble.appendChild(renderSafeMarkdown(res.answer));
+        }
+        followUpThread.appendChild(aiBubble);
+      } catch (err) {
+        const aiBubble = document.createElement('div');
+        aiBubble.className = 'eh-followup-msg eh-followup-msg-ai';
+        aiBubble.textContent = `Ошибка: ${err instanceof Error ? err.message : String(err)}`;
+        followUpThread.appendChild(aiBubble);
+      } finally {
+        followUpBusy = false;
+        followUpInput.disabled = false;
+        followUpSubmit.disabled = false;
+        followUpSubmit.textContent = 'Спросить';
+        followUpInput.focus();
+      }
+    });
+
+    explanationBox.append(followUpThread, followUpForm);
+
+    explainBtn.addEventListener('click', () => {
+      isExplanationOpen = !isExplanationOpen;
+      explanationBox.hidden = !isExplanationOpen;
+      explainBtn.textContent = isExplanationOpen ? 'Скрыть ▴' : 'Пояснение ▾';
+      explainBtn.setAttribute('aria-expanded', String(isExplanationOpen));
+    });
+
+    meta.append(deeperBtn, screenshotBtn, explainBtn);
+    summaryRow.append(pill, shortEl, meta);
+    resultContainer.append(summaryRow, explanationBox);
   };
 
-  const setAskButtonLoading = (loading: boolean): void => {
-    isLoading = loading;
-    askBtn.disabled = loading;
-    askBtn.textContent = loading ? 'Думаю…' : 'Спросить ИИ';
-  };
-
-  askBtn.addEventListener('click', async () => {
-    if (isLoading) return;
-
-    setAskButtonLoading(true);
-    renderLoadingState();
-
-    try {
-      const settings = await loadSettings();
-      const question = await parseQuestionElement(queEl, settings.includeImages);
-      const promptText = buildQuestionPrompt(question);
-
-      const message: AskAiMessage = {
-        type: 'ASK_AI',
-        payload: { question, promptText },
-      };
-
-      const response = (await browser.runtime.sendMessage(message)) as
-        | AskAiResponse
-        | undefined;
-
-      if (!response) {
-        renderErrorState(
-          'Фоновый сервис расширения не ответил. Попробуйте перезагрузить страницу или проверить настройки.',
-        );
-        return;
-      }
-
-      if (!response.ok) {
-        renderErrorState(response.error || 'Неизвестная ошибка провайдера ИИ.');
-        return;
-      }
-
-      renderSuccessState(response.answer, response.provider, response.model);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      renderErrorState(msg || 'Не удалось выполнить запрос к ИИ.');
-    } finally {
-      setAskButtonLoading(false);
-    }
+  askBtn.addEventListener('click', () => {
+    void runAsk();
   });
 
   chatGptBtn.addEventListener('click', async () => {
