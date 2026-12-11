@@ -96,7 +96,12 @@ export async function askGemini(
     }
   }
 
-  const level: ThinkingLevel = settings.geminiThinkingLevel || 'LOW';
+  const rawLevel: ThinkingLevel = settings.geminiThinkingLevel || 'LOW';
+  // Gemini 4 non-lite models (e.g. gemini-4-hydrogen) do not support MINIMAL thinkingLevel
+  const level: ThinkingLevel =
+    rawLevel === 'MINIMAL' && /^gemini-4-/i.test(model) && !/lite/i.test(model)
+      ? 'LOW'
+      : rawLevel;
   const generationConfig: Record<string, unknown> = {
     maxOutputTokens: MAX_OUTPUT_TOKENS_BY_LEVEL[level] ?? 1024,
   };

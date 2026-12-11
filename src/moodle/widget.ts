@@ -593,19 +593,32 @@ async function captureQuestionScreenshot(
 
   captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
 
-  const prevVisibility = host.style.visibility;
-  host.style.visibility = 'hidden';
+  const hostsToHide = new Set<HTMLElement>([host]);
+  for (const entry of hostEntries) {
+    if (entry.host.isConnected && queEl.contains(entry.host)) {
+      hostsToHide.add(entry.host);
+    }
+  }
+  const prevVisibilities = Array.from(hostsToHide).map((el) => ({
+    el,
+    visibility: el.style.visibility,
+  }));
+  for (const { el } of prevVisibilities) {
+    el.style.visibility = 'hidden';
+  }
 
   let response: CaptureTabResponse | undefined;
   try {
-    // Wait two frames so the browser repaints without our widget visible
+    // Wait two frames so the browser repaints without our widgets visible
     await waitAnimationFrame();
     await waitAnimationFrame();
 
     const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
     response = await sendWithTimeout<CaptureTabResponse | undefined>(msg);
   } finally {
-    host.style.visibility = prevVisibility;
+    for (const { el, visibility } of prevVisibilities) {
+      el.style.visibility = visibility;
+    }
   }
 
   if (!response || !response.ok) {

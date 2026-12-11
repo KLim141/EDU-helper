@@ -1,7 +1,7 @@
 import { defineConfig } from 'wxt';
 
 export default defineConfig({
-  manifest: {
+  manifest: ({ browser }) => ({
     name: 'EDU-helper (STANKIN)',
     description: 'AI-помощник для образовательной среды edu.stankin.ru (Chrome & Firefox)',
     version: '0.4.0',
@@ -17,19 +17,23 @@ export default defineConfig({
       'http://localhost/*',
       'http://127.0.0.1/*',
     ],
-    browser_specific_settings: {
-      gecko: {
-        id: 'edu-helper@stankin.local',
-        data_collection_permissions: {
-          required: ['websiteContent'],
-        },
-      } as {
-        id?: string;
-        data_collection_permissions?: {
-          required?: string[];
-          optional?: string[];
-        };
-      },
-    },
-  },
+    ...(browser === 'firefox'
+      ? {
+          browser_specific_settings: {
+            gecko: {
+              id: 'edu-helper@stankin.local',
+              data_collection_permissions: {
+                required: ['websiteContent'],
+              },
+            } as {
+              id?: string;
+              data_collection_permissions?: {
+                required?: string[];
+                optional?: string[];
+              };
+            },
+          },
+        }
+      : {}),
+  }),
 });
