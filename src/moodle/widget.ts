@@ -12,7 +12,7 @@ import type {
   ThinkingLevel,
 } from '../shared/types';
 import { formatLatexInText } from './latex';
-import { parseQuestionElement } from './parser';
+import { findEssaySubparts, parseQuestionElement } from './parser';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   gemini: 'Gemini',
@@ -680,6 +680,42 @@ export function applyWidgetsVisibility(hidden: boolean): void {
   }
 }
 
+interface WidgetAnchor {
+  parent: Node;
+  next: Node | null;
+  scope: HTMLElement | null;
+}
+
+/**
+ * Where to place widget hosts. For "detailed" questions with several answer
+ * fields (otmultiessay) — one host under each answer block; otherwise a single
+ * host below the whole formulation, as before.
+ */
+function resolveAnchors(queEl: HTMLElement): WidgetAnchor[] {
+  const subparts = findEssaySubparts(queEl);
+  if (subparts.length > 0) {
+    const anchors: WidgetAnchor[] = [];
+    for (const part of subparts) {
+      const parent = part.block.parentElement;
+      if (!parent) continue;
+      anchors.push({ parent, next: part.block.nextSibling, scope: part.block });
+    }
+    if (anchors.length > 0) return anchors;
+  }
+
+  const formulation = queEl.querySelector('.formulation');
+  const content = queEl.querySelector('.content');
+  if (formulation && formulation.parentElement) {
+    return [
+      { parent: formulation.parentElement, next: formulation.nextSibling, scope: null },
+    ];
+  }
+  if (content) {
+    return [{ parent: content, next: null, scope: null }];
+  }
+  return [{ parent: queEl, next: null, scope: null }];
+}
+
 /**
  * Mounts an isolated Shadow DOM EDU-helper widget below a Moodle `.que` question block.
  * Safe to call repeatedly on the same element (idempotent).
@@ -691,23 +727,20 @@ export function mountQuestionWidget(queEl: HTMLElement, hidden = false): void {
   }
   mountedQuestions.add(queEl);
 
-  const host = document.createElement('div');
-
-  const formulation = queEl.querySelector('.formulation');
-  const content = queEl.querySelector('.content');
-
-  let parent: Node;
-  let next: Node | null;
-  if (formulation && formulation.parentElement) {
-    parent = formulation.parentElement;
-    next = formulation.nextSibling;
-  } else if (content) {
-    parent = content;
-    next = null;
-  } else {
-    parent = queEl;
-    next = null;
+  for (const anchor of resolveAnchors(queEl)) {
+    mountWidgetHost(queEl, anchor, hidden);
   }
+}
+
+function mountWidgetHost(
+  queEl: HTMLElement,
+  anchor: WidgetAnchor,
+  hidden: boolean,
+): void {
+  const host = document.createElement('div');
+  const parent = anchor.parent;
+  const next = anchor.next;
+  const scope = anchor.scope;
 
   if (!hidden) {
     parent.insertBefore(host, next);
@@ -815,6 +848,7 @@ export function mountQuestionWidget(queEl: HTMLElement, hidden = false): void {
       const question = await parseQuestionElement(
         queEl,
         isScreenshot ? false : settings.includeImages,
+        scope,
       );
 
       let promptText = buildQuestionPrompt(question);
@@ -1037,7 +1071,7 @@ export function mountQuestionWidget(queEl: HTMLElement, hidden = false): void {
 
   copyBtn.addEventListener('click', async () => {
     try {
-      const question = await parseQuestionElement(queEl, false);
+      const question = await parseQuestionElement(queEl, false, scope);
       const promptText = buildQuestionPrompt(question);
       await copyTextToClipboard(promptText);
 

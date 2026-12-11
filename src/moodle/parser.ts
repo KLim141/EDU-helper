@@ -284,6 +284,38 @@ function extractOptions(queEl: HTMLElement, formulasAcc: string[]): string[] {
   return options;
 }
 
+export interface EssaySubpart {
+  block: HTMLElement;
+  label: string;
+}
+
+/**
+ * Collects "detailed" answer blocks (otmultiessay и т.п.): каждый `.answerblock`
+ * формулировки со своим полем ввода вместе с лейблом вопроса над этим полем.
+ * Пустой список — обычный (закрытый/одиночный) вопрос.
+ */
+export function findEssaySubparts(
+  queEl: HTMLElement,
+  formulasAcc: string[] = [],
+): EssaySubpart[] {
+  const blocks = Array.from(
+    queEl.querySelectorAll('.formulation .answerblock'),
+  ).filter((block) =>
+    block.querySelector(
+      'textarea, .qtype_otmultiessay_editor, .tox-tinymce, iframe',
+    ),
+  );
+
+  const parts: EssaySubpart[] = [];
+  for (const block of blocks) {
+    const labelEl =
+      block.querySelector('.question') ?? block.querySelector('label') ?? block;
+    const label = extractCleanTextAndFormulas(labelEl, formulasAcc);
+    parts.push({ block: block as HTMLElement, label });
+  }
+  return parts;
+}
+
 function isDecorativeImage(img: HTMLImageElement): boolean {
   if (img.classList.contains('texrender')) return true;
   if (
@@ -442,6 +474,7 @@ async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
 export async function parseQuestionElement(
   queEl: HTMLElement,
   includeImages: boolean,
+  scopeBlock: HTMLElement | null = null,
 ): Promise<ParsedQuestion> {
   const id = getOrCreateQuestionId(queEl);
 
@@ -463,6 +496,27 @@ export async function parseQuestionElement(
         text = pseudo.fullText;
       } else {
         text = `${text}\n\nТаблица (по расположению на странице):\n${pseudo.tables.join('\n\n')}`;
+      }
+    }
+  }
+
+  //Detailed-вопросы с несколькими полями ответа: лейблы подвопросов живут
+  //вне .qtext, поэтому добавляем их в текст промпта (для закрытых вопросов
+  //subparts пуст и текст не меняется).
+  const subparts = findEssaySubparts(queEl, formulasAcc);
+  if (subparts.length > 0) {
+    const lines = subparts
+      .map((part, index) => `${index + 1}. ${part.label}`)
+      .filter((line) => line.replace(/^\d+\.\s*/, '').trim().length > 0);
+    if (lines.length > 0) {
+      text = text
+        ? `${text}\n\nФормулировки подвопросов (порядок соответствует полям ответа):\n${lines.join('\n')}`
+        : `Формулировки подвопросов:\n${lines.join('\n')}`;
+    }
+    if (scopeBlock) {
+      const index = subparts.findIndex((part) => part.block === scopeBlock);
+      if (index >= 0) {
+        text += `\n\nОтвет требуется на подвопрос №${index + 1}: «${subparts[index].label}»`;
       }
     }
   }
