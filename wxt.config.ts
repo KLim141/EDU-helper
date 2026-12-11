@@ -21,7 +21,7 @@ export default defineConfig({
       ? {
           browser_specific_settings: {
             gecko: {
-              id: 'edu-helper@stankin.local',
+              id: 'edu-helper@stankin.dev',
               data_collection_permissions: {
                 required: ['websiteContent'],
               },

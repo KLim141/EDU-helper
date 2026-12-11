@@ -44,14 +44,33 @@
 
 ---
 
-## Сборка из исходников (для разработчиков)
+## Сборка из исходников (для разработчиков и рецензента)
 
-Требуется [Node.js](https://nodejs.org/) (v18+).
+### Требования к ОС и окружению
+
+- **ОС:** Windows 10/11 (сборка проверена на Windows 11); скрипт `build-release.ps1` — PowerShell 5.1+. На Linux/macOS те же шаги выполняются через `npm`-скрипты без скрипта.
+- **Node.js:** 20 или новее (проверено на v26.13.0). INSTALL: https://nodejs.org/ или `winget install OpenJS.NodeJS.LTS`.
+- **npm:** 10 или новее (проверено на 12.2.3), ставится вместе с Node.js.
+- **Git:** не обязателен (в архив исходников входит всё, кроме `node_modules` и артефактов сборки).
+
+### Пошагово, чтобы получить точную копию кода дополнения
+
+1. Распакуйте этот архив в любую папку, например `EDU-helper-src`.
+2. `cd EDU-helper-src`
+3. `powershell -ExecutionPolicy Bypass -File build-release.ps1`
+   (скрипт сам проверит версию Node, выполнит `npm ci`, `tsc --noEmit`, `wxt build -b firefox`, `wxt zip -b firefox` и упакует `.xpi`).
+4. Результат: `edu-helper-0.4.1-firefox.xpi` — тот же файл, что опубликован в Releases.
+
+Ручной эквивалент шагов скрипта:
 
 ```powershell
-npm install
-npm run build          # Chrome MV3 -> .output/chrome-mv3
-npm run build:firefox  # Firefox    -> .output/firefox-mv2
-npm run zip            # Архив для Chrome
-npm run zip:firefox    # Архив для Firefox
+npm ci
+npm run compile        # typecheck
+npm run build:firefox  # Firefox MV2 -> .output/firefox-mv2
+npm run zip:firefox    # архив для Firefox
 ```
+
+### Заметка рецензенту
+
+- **Инструменты сборки:** WXT (на базе Vite/Rollup) объединяет и минифицирует код; TypeScript компилирует `.ts` в `.js`. Исходники в архиве — до-сборочный код (`src/`, `entrypoints/`, `wxt.config.ts`), а не сгенерированные бандлы.
+- **API-ключ:** нигде не зашит — ни в исходниках, ни в собранных бандлах (`geminiApiKey:""` по умолчанию). Пользователь вводит ключ в попапе расширения; он сохраняется в `browser.storage.local` и не попадает в архивы.
