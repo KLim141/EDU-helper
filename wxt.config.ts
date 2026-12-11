@@ -4,7 +4,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: 'EDU-helper (STANKIN)',
     description: 'AI-помощник для образовательной среды edu.stankin.ru (Chrome & Firefox)',
-    version: '0.4.0',
+    version: '0.4.1',
     permissions: ['storage', 'activeTab'],
     host_permissions: [
       '<all_urls>',
