@@ -20,6 +20,15 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: 'edu-helper@stankin.local',
+        data_collection_permissions: {
+          required: ['websiteContent'],
+        },
+      } as {
+        id?: string;
+        data_collection_permissions?: {
+          required?: string[];
+          optional?: string[];
+        };
       },
     },
   },
