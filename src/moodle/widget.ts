@@ -3,9 +3,11 @@ import { loadSettings } from '../shared/storage';
 import type {
   AskAiMessage,
   AskAiResponse,
+  CancelAiMessage,
   CaptureTabMessage,
   CaptureTabResponse,
   ChatTurn,
+  ExtensionSettings,
   ExtractedImage,
   ParsedQuestion,
   ProviderId,
@@ -70,7 +72,40 @@ const WIDGET_STYLES = `
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+}
+
+.eh-toolbar-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  max-width: 100%;
+  user-select: none;
+}
+
+.eh-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 0;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.eh-meta-chip-profile {
+  border-color: #b7d5b0;
+  background: #f3f8f1;
+  color: #3b6b31;
 }
 
 .eh-btn {
@@ -147,6 +182,19 @@ const WIDGET_STYLES = `
   background: #e9f3e6;
   border-color: #8fbb85;
   color: #2d5425;
+}
+
+.eh-btn-cancel {
+  margin-left: auto;
+  border-color: #fca5a5;
+  color: #b91c1c;
+  background: #ffffff;
+}
+
+.eh-btn-cancel:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #f87171;
+  color: #991b1b;
 }
 
 .eh-spinner {
@@ -669,10 +717,186 @@ interface HostEntry {
   host: HTMLElement;
   parent: Node;
   next: Node | null;
+  updateToolbarMeta: (settings: ExtensionSettings) => void;
 }
+
+interface CachedAnswer {
+  answer: string;
+  provider: ProviderId;
+  model: string;
+  modeTag?: string;
+  localTurns: ChatTurn[];
+  savedAt: number;
+}
+
+const SESSION_CACHE_PREFIX = 'edu_helper_ans_v1:';
+const SESSION_CACHE_MAX_ENTRIES = 60;
 
 const mountedQuestions = new WeakSet<HTMLElement>();
 const hostEntries: HostEntry[] = [];
+let cachedSettings: ExtensionSettings | null = null;
+let settingsLoadPromise: Promise<ExtensionSettings> | null = null;
+
+function createRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function hashText(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function buildQuestionCacheKey(
+  queEl: HTMLElement,
+  scope: HTMLElement | null,
+  anchorIndex: number,
+): string {
+  const params = new URLSearchParams(window.location.search);
+  const attempt = params.get('attempt') ?? '';
+  const cmid = params.get('cmid') ?? params.get('id') ?? '';
+  const pageScope = `${window.location.pathname}|a=${attempt}|c=${cmid}`;
+
+  const rawId = queEl.id?.trim();
+  if (rawId) {
+    return `${SESSION_CACHE_PREFIX}${pageScope}|id=${rawId}|i=${anchorIndex}`;
+  }
+
+  const textSample = (scope ?? queEl).textContent
+    ?.replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400) ?? '';
+  return `${SESSION_CACHE_PREFIX}${pageScope}|h=${hashText(textSample)}|i=${anchorIndex}`;
+}
+
+function loadCachedAnswer(cacheKey: string): CachedAnswer | null {
+  try {
+    const raw = window.sessionStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedAnswer>;
+    if (
+      typeof parsed.answer !== 'string' ||
+      !parsed.answer.trim() ||
+      typeof parsed.provider !== 'string' ||
+      typeof parsed.model !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      answer: parsed.answer,
+      provider: parsed.provider as ProviderId,
+      model: parsed.model,
+      modeTag: typeof parsed.modeTag === 'string' ? parsed.modeTag : undefined,
+      localTurns: Array.isArray(parsed.localTurns) ? parsed.localTurns : [],
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedAnswer(cacheKey: string, entry: CachedAnswer): void {
+  try {
+    const existingKeys: Array<{ key: string; savedAt: number }> = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const k = window.sessionStorage.key(i);
+      if (!k || !k.startsWith(SESSION_CACHE_PREFIX) || k === cacheKey) continue;
+      let savedAt = 0;
+      try {
+        const parsed = JSON.parse(window.sessionStorage.getItem(k) ?? '') as {
+          savedAt?: number;
+        };
+        if (typeof parsed.savedAt === 'number') savedAt = parsed.savedAt;
+      } catch {
+        // Ignore corrupt entry
+      }
+      existingKeys.push({ key: k, savedAt });
+    }
+
+    if (existingKeys.length >= SESSION_CACHE_MAX_ENTRIES) {
+      existingKeys.sort((a, b) => a.savedAt - b.savedAt);
+      const toEvict = existingKeys.length - SESSION_CACHE_MAX_ENTRIES + 1;
+      for (let i = 0; i < toEvict; i += 1) {
+        window.sessionStorage.removeItem(existingKeys[i].key);
+      }
+    }
+
+    window.sessionStorage.setItem(cacheKey, JSON.stringify(entry));
+  } catch {
+    // sessionStorage unavailable or quota exceeded
+  }
+}
+
+function getActiveToolbarMeta(settings: ExtensionSettings): {
+  modelLabel: string;
+  profileName: string | null;
+} {
+  let model = '';
+  switch (settings.provider) {
+    case 'gemini':
+      model = settings.geminiModel.trim() || 'gemini-3.5-flash-lite';
+      break;
+    case 'openai-compat':
+      model = settings.openaiModel.trim() || 'model';
+      break;
+    case 'claude':
+      model = settings.claudeModel.trim() || 'claude-3-5-sonnet-latest';
+      break;
+    case 'opencode':
+      model = settings.opencodeModel.trim() || 'default';
+      break;
+  }
+
+  const providerName = PROVIDER_LABELS[settings.provider] ?? settings.provider;
+  const modelLabel = model ? `${providerName} · ${model}` : providerName;
+
+  const activeProfile = settings.activeContextProfileId
+    ? settings.contextProfiles.find((p) => p.id === settings.activeContextProfileId)
+    : undefined;
+
+  return {
+    modelLabel,
+    profileName: activeProfile?.name?.trim() || null,
+  };
+}
+
+function ensureSettingsLoaded(): Promise<ExtensionSettings> {
+  if (cachedSettings) {
+    return Promise.resolve(cachedSettings);
+  }
+  if (!settingsLoadPromise) {
+    settingsLoadPromise = loadSettings()
+      .then((settings) => {
+        cachedSettings = settings;
+        for (const entry of hostEntries) {
+          entry.updateToolbarMeta(settings);
+        }
+        return settings;
+      })
+      .finally(() => {
+        settingsLoadPromise = null;
+      });
+  }
+  return settingsLoadPromise;
+}
+
+export function refreshWidgetsToolbarMeta(settings?: ExtensionSettings): void {
+  if (settings) {
+    cachedSettings = settings;
+    for (const entry of hostEntries) {
+      entry.updateToolbarMeta(settings);
+    }
+    return;
+  }
+  cachedSettings = null;
+  void ensureSettingsLoaded();
+}
 
 export function isQuestionMounted(queEl: HTMLElement): boolean {
   return mountedQuestions.has(queEl);
@@ -741,25 +965,27 @@ export function mountQuestionWidget(queEl: HTMLElement, hidden = false): void {
   }
   mountedQuestions.add(queEl);
 
-  for (const anchor of resolveAnchors(queEl)) {
-    mountWidgetHost(queEl, anchor, hidden);
+  const anchors = resolveAnchors(queEl);
+  for (let i = 0; i < anchors.length; i += 1) {
+    mountWidgetHost(queEl, anchors[i], i, hidden);
   }
 }
 
 function mountWidgetHost(
   queEl: HTMLElement,
   anchor: WidgetAnchor,
+  anchorIndex: number,
   hidden: boolean,
 ): void {
   const host = document.createElement('div');
   const parent = anchor.parent;
   const next = anchor.next;
   const scope = anchor.scope;
+  const cacheKey = buildQuestionCacheKey(queEl, scope, anchorIndex);
 
   if (!hidden) {
     parent.insertBefore(host, next);
   }
-  hostEntries.push({ host, parent, next });
 
   const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -801,6 +1027,37 @@ function mountWidgetHost(
   actions.append(askBtn, screenshotAskBtn, copyBtn);
   toolbar.appendChild(actions);
 
+  const toolbarMeta = document.createElement('div');
+  toolbarMeta.className = 'eh-toolbar-meta';
+  toolbar.appendChild(toolbarMeta);
+
+  const updateToolbarMeta = (settings: ExtensionSettings): void => {
+    const { modelLabel, profileName } = getActiveToolbarMeta(settings);
+    toolbarMeta.replaceChildren();
+
+    if (profileName) {
+      const profileChip = document.createElement('span');
+      profileChip.className = 'eh-meta-chip eh-meta-chip-profile';
+      profileChip.textContent = profileName;
+      profileChip.title = `Активный профиль предмета: ${profileName}`;
+      toolbarMeta.appendChild(profileChip);
+    }
+
+    const modelChip = document.createElement('span');
+    modelChip.className = 'eh-meta-chip';
+    modelChip.textContent = modelLabel;
+    modelChip.title = `Текущая модель: ${modelLabel}`;
+    toolbarMeta.appendChild(modelChip);
+  };
+
+  hostEntries.push({ host, parent, next, updateToolbarMeta });
+
+  if (cachedSettings) {
+    updateToolbarMeta(cachedSettings);
+  } else {
+    void ensureSettingsLoaded();
+  }
+
   const resultContainer = document.createElement('div');
   resultContainer.className = 'eh-result';
   resultContainer.hidden = true;
@@ -809,19 +1066,32 @@ function mountWidgetHost(
   shadow.appendChild(card);
 
   let isLoading = false;
+  let activeRequestId: string | null = null;
   let copyResetTimer: number | undefined;
+  let copyAnswerResetTimer: number | undefined;
   let lastParsedQuestion: ParsedQuestion | null = null;
   let localTurns: ChatTurn[] = [];
+  let lastSuccess: CachedAnswer | null = null;
 
-  const setAskButtonLoading = (loading: boolean): void => {
+  const setAskButtonLoading = (
+    loading: boolean,
+    activeButton: 'ask' | 'screenshot' = 'ask',
+  ): void => {
     isLoading = loading;
     askBtn.disabled = loading;
-    askBtn.textContent = loading ? 'Думаю…' : 'Спросить ИИ';
     screenshotAskBtn.disabled = loading;
-    screenshotAskBtn.textContent = loading ? 'Думаю…' : 'Спросить скриншотом';
+    askBtn.textContent =
+      loading && activeButton === 'ask' ? 'Думаю…' : 'Спросить ИИ';
+    screenshotAskBtn.textContent =
+      loading && activeButton === 'screenshot'
+        ? 'Думаю…'
+        : 'Спросить скриншотом';
   };
 
-  const renderLoadingState = (statusText = 'Запрашиваем ответ у ИИ…'): void => {
+  const renderLoadingState = (
+    statusText = 'Запрашиваем ответ у ИИ…',
+    onCancel?: () => void,
+  ): void => {
     resultContainer.replaceChildren();
     resultContainer.hidden = false;
 
@@ -835,6 +1105,20 @@ function mountWidgetHost(
     label.textContent = statusText;
 
     loadingRow.append(spinner, label);
+
+    if (onCancel) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'eh-btn eh-btn-mini eh-btn-cancel';
+      cancelBtn.textContent = 'Отмена';
+      cancelBtn.title = 'Отменить текущий запрос к ИИ';
+      cancelBtn.addEventListener('click', () => {
+        cancelBtn.disabled = true;
+        onCancel();
+      });
+      loadingRow.appendChild(cancelBtn);
+    }
+
     resultContainer.appendChild(loadingRow);
   };
 
@@ -848,36 +1132,73 @@ function mountWidgetHost(
     resultContainer.appendChild(errBox);
   };
 
+  const cancelActiveRequest = (): void => {
+    const reqId = activeRequestId;
+    if (!reqId) return;
+    activeRequestId = null;
+    setAskButtonLoading(false);
+
+    const cancelMsg: CancelAiMessage = {
+      type: 'CANCEL_AI',
+      payload: { requestId: reqId },
+    };
+    void browser.runtime.sendMessage(cancelMsg).catch(() => {
+      // Background may already have finished
+    });
+
+    if (lastSuccess) {
+      renderSuccessState(
+        lastSuccess.answer,
+        lastSuccess.provider,
+        lastSuccess.model,
+        lastSuccess.modeTag,
+      );
+    } else {
+      resultContainer.replaceChildren();
+      resultContainer.hidden = true;
+    }
+  };
+
   const runAsk = async (options?: {
     thinkingLevelOverride?: ThinkingLevel;
     withScreenshot?: boolean;
   }): Promise<void> => {
     if (isLoading) return;
 
+    const requestId = createRequestId();
+    activeRequestId = requestId;
+
     const isDeep = options?.thinkingLevelOverride === 'HIGH';
     const isScreenshot = Boolean(options?.withScreenshot);
 
-    setAskButtonLoading(true);
+    setAskButtonLoading(true, isScreenshot ? 'screenshot' : 'ask');
     renderLoadingState(
       isScreenshot
         ? 'Делаем скриншот вопроса и отправляем в ИИ…'
         : isDeep
           ? 'Переспрашиваем глубже (HIGH)…'
           : 'Запрашиваем ответ у ИИ…',
+      cancelActiveRequest,
     );
 
     try {
       const settings = await loadSettings();
+      if (activeRequestId !== requestId) return;
+      cachedSettings = settings;
+      updateToolbarMeta(settings);
+
       const question = await parseQuestionElement(
         queEl,
         isScreenshot ? false : settings.includeImages,
         scope,
       );
+      if (activeRequestId !== requestId) return;
 
       let promptText = buildQuestionPrompt(question);
 
       if (isScreenshot) {
         const screenshotImg = await captureQuestionScreenshot(queEl, host);
+        if (activeRequestId !== requestId) return;
         question.images = [screenshotImg];
         promptText =
           `${promptText}\n\n[К вопросу приложен скриншот блока задания — ориентируйся прежде всего на изображение, если текст/формулы/таблицы распарсились неточно.]`;
@@ -891,6 +1212,7 @@ function mountWidgetHost(
       const message: AskAiMessage = {
         type: 'ASK_AI',
         payload: {
+          requestId,
           question,
           promptText,
           thinkingLevelOverride: options?.thinkingLevelOverride,
@@ -901,6 +1223,7 @@ function mountWidgetHost(
       const response = await sendWithTimeout<AskAiResponse | undefined>(
         message,
       );
+      if (activeRequestId !== requestId) return;
 
       if (!response) {
         renderErrorState(
@@ -910,22 +1233,38 @@ function mountWidgetHost(
       }
 
       if (!response.ok) {
+        if (response.aborted) return;
         renderErrorState(response.error || 'Неизвестная ошибка провайдера ИИ.');
         return;
       }
 
+      const modeTag = isDeep ? 'HIGH' : isScreenshot ? 'Скрин' : undefined;
       localTurns = [{ user: promptText, assistant: response.answer }];
+      lastSuccess = {
+        answer: response.answer,
+        provider: response.provider,
+        model: response.model,
+        modeTag,
+        localTurns,
+        savedAt: Date.now(),
+      };
+      saveCachedAnswer(cacheKey, lastSuccess);
+
       renderSuccessState(
         response.answer,
         response.provider,
         response.model,
-        isDeep ? 'HIGH' : isScreenshot ? 'Скрин' : undefined,
+        modeTag,
       );
     } catch (err) {
+      if (activeRequestId !== requestId) return;
       const msg = err instanceof Error ? err.message : String(err);
       renderErrorState(msg || 'Не удалось выполнить запрос к ИИ.');
     } finally {
-      setAskButtonLoading(false);
+      if (activeRequestId === requestId) {
+        activeRequestId = null;
+        setAskButtonLoading(false);
+      }
     }
   };
 
@@ -955,12 +1294,12 @@ function mountWidgetHost(
     const meta = document.createElement('div');
     meta.className = 'eh-summary-meta';
 
-    const badge = document.createElement('span');
-    badge.className = 'eh-badge';
-    const providerName = PROVIDER_LABELS[provider] ?? provider;
-    const baseLabel = model ? `${providerName} · ${model}` : providerName;
-    badge.textContent = modeTag ? `${baseLabel} · ${modeTag}` : baseLabel;
-    meta.appendChild(badge);
+    if (modeTag) {
+      const badge = document.createElement('span');
+      badge.className = 'eh-badge';
+      badge.textContent = modeTag;
+      meta.appendChild(badge);
+    }
 
     // "Глубже" (HIGH effort re-ask) button — placed inside the expanded explanation panel
     const deeperBtn = document.createElement('button');
@@ -972,14 +1311,25 @@ function mountWidgetHost(
       void runAsk({ thinkingLevelOverride: 'HIGH' });
     });
 
-    // "Скрин" (capture .que screenshot & send to AI) button
-    const screenshotBtn = document.createElement('button');
-    screenshotBtn.type = 'button';
-    screenshotBtn.className = 'eh-btn eh-btn-mini';
-    screenshotBtn.textContent = 'Скрин';
-    screenshotBtn.title = 'Отправить скриншот вопроса в ИИ (если текст/формулы спарсились криво)';
-    screenshotBtn.addEventListener('click', () => {
-      void runAsk({ withScreenshot: true });
+    const copyAnswerBtn = document.createElement('button');
+    copyAnswerBtn.type = 'button';
+    copyAnswerBtn.className = 'eh-btn eh-btn-mini';
+    copyAnswerBtn.textContent = 'Копировать';
+    copyAnswerBtn.title = 'Скопировать краткий ответ';
+    copyAnswerBtn.addEventListener('click', async () => {
+      try {
+        await copyTextToClipboard(shortAnswer || answer);
+        copyAnswerBtn.textContent = 'Скопировано!';
+        if (copyAnswerResetTimer !== undefined) {
+          window.clearTimeout(copyAnswerResetTimer);
+        }
+        copyAnswerResetTimer = window.setTimeout(() => {
+          copyAnswerBtn.textContent = 'Копировать';
+          copyAnswerResetTimer = undefined;
+        }, 1500);
+      } catch {
+        copyAnswerBtn.textContent = 'Ошибка';
+      }
     });
 
     // Expandable explanation + follow-up mini-chat
@@ -1002,6 +1352,17 @@ function mountWidgetHost(
     const followUpThread = document.createElement('div');
     followUpThread.className = 'eh-followup-thread';
 
+    for (let i = 1; i < localTurns.length; i += 1) {
+      const turn = localTurns[i];
+      const uBubble = document.createElement('div');
+      uBubble.className = 'eh-followup-msg eh-followup-msg-user';
+      uBubble.textContent = `Вы: ${turn.user}`;
+      const aBubble = document.createElement('div');
+      aBubble.className = 'eh-followup-msg eh-followup-msg-ai';
+      aBubble.appendChild(renderSafeMarkdown(turn.assistant));
+      followUpThread.append(uBubble, aBubble);
+    }
+
     const followUpForm = document.createElement('form');
     followUpForm.className = 'eh-followup-form';
 
@@ -1022,7 +1383,7 @@ function mountWidgetHost(
     followUpForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       const followUpText = followUpInput.value.trim();
-      if (!followUpText || followUpBusy || !lastParsedQuestion) return;
+      if (!followUpText || followUpBusy) return;
 
       followUpBusy = true;
       followUpInput.disabled = true;
@@ -1036,6 +1397,9 @@ function mountWidgetHost(
       followUpInput.value = '';
 
       try {
+        if (!lastParsedQuestion) {
+          lastParsedQuestion = await parseQuestionElement(queEl, false, scope);
+        }
         const msg: AskAiMessage = {
           type: 'ASK_AI',
           payload: {
@@ -1053,6 +1417,14 @@ function mountWidgetHost(
           aiBubble.textContent = `Ошибка: ${res?.error ?? 'Нет ответа от ИИ.'}`;
         } else {
           localTurns.push({ user: followUpText, assistant: res.answer });
+          if (lastSuccess) {
+            lastSuccess = {
+              ...lastSuccess,
+              localTurns,
+              savedAt: Date.now(),
+            };
+            saveCachedAnswer(cacheKey, lastSuccess);
+          }
           aiBubble.appendChild(renderSafeMarkdown(res.answer));
         }
         followUpThread.appendChild(aiBubble);
@@ -1083,10 +1455,22 @@ function mountWidgetHost(
       explainBtn.setAttribute('aria-expanded', String(isExplanationOpen));
     });
 
-    meta.append(screenshotBtn, explainBtn);
+    meta.append(copyAnswerBtn, explainBtn);
     summaryRow.append(pill, shortEl, meta);
     resultContainer.append(summaryRow, explanationBox);
   };
+
+  const restored = loadCachedAnswer(cacheKey);
+  if (restored) {
+    lastSuccess = restored;
+    localTurns = restored.localTurns;
+    renderSuccessState(
+      restored.answer,
+      restored.provider,
+      restored.model,
+      restored.modeTag,
+    );
+  }
 
   askBtn.addEventListener('click', () => {
     void runAsk();

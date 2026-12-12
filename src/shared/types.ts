@@ -88,12 +88,25 @@ export interface ParsedQuestion {
 export interface AskAiMessage {
   type: 'ASK_AI';
   payload: {
+    requestId?: string;
     question: ParsedQuestion;
     promptText: string;
     thinkingLevelOverride?: ThinkingLevel;
     forceIncludeImages?: boolean;
     followUpHistory?: ChatTurn[];
   };
+}
+
+export interface CancelAiMessage {
+  type: 'CANCEL_AI';
+  payload: {
+    requestId: string;
+  };
+}
+
+export interface CancelAiResponse {
+  ok: true;
+  cancelled: boolean;
 }
 
 export interface CaptureTabMessage {
@@ -149,6 +162,7 @@ export interface AskAiSuccessResponse {
 export interface AskAiErrorResponse {
   ok: false;
   error: string;
+  aborted?: boolean;
 }
 
 export type AskAiResponse = AskAiSuccessResponse | AskAiErrorResponse;

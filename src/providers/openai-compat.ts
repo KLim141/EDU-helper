@@ -1,3 +1,4 @@
+import { createFetchSignal, RequestCancelledError } from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
 import type {
   AskAiSuccessResponse,
@@ -79,6 +80,7 @@ export async function askOpenAiCompat(
   promptText: string,
   settings: ExtensionSettings,
   history: ChatTurn[] = [],
+  signal?: AbortSignal,
 ): Promise<AskAiSuccessResponse> {
   const endpoint = normalizeChatCompletionsUrl(settings.openaiBaseUrl);
   const model = settings.openaiModel.trim();
@@ -131,6 +133,7 @@ export async function askOpenAiCompat(
   messages.push({ role: 'user', content: userContent });
 
   let response: Response;
+  const fetchHandle = createFetchSignal(120_000, signal);
   try {
     response = await fetch(endpoint, {
       method: 'POST',
@@ -139,10 +142,13 @@ export async function askOpenAiCompat(
         model,
         messages,
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: fetchHandle.signal,
     });
   } catch (err) {
-    if (err instanceof Error && err.name === 'TimeoutError') {
+    if (fetchHandle.isCancelled()) {
+      throw new RequestCancelledError();
+    }
+    if (fetchHandle.isTimedOut() || (err instanceof Error && err.name === 'TimeoutError')) {
       throw new Error(`Превышено время ожидания ответа от ${endpoint} (120 сек).`);
     }
     const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
@@ -152,6 +158,8 @@ export async function askOpenAiCompat(
       ? 'Убедитесь, что локальный сервер (Ollama / LM Studio / SSH-туннель) запущен.'
       : 'Проверьте адрес сервера, интернет-соединение или настройки VPN/прокси.';
     throw new Error(`Не удалось подключиться к ${endpoint}. ${hint}${reason}`);
+  } finally {
+    fetchHandle.cleanup();
   }
 
   const rawText = await response.text();

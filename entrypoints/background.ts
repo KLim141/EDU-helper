@@ -1,8 +1,10 @@
-import { askConfiguredProvider } from '../src/providers';
+import { askConfiguredProvider, RequestCancelledError } from '../src/providers';
 import { loadSettings } from '../src/shared/storage';
 import type {
   AskAiMessage,
   AskAiResponse,
+  CancelAiMessage,
+  CancelAiResponse,
   CaptureTabMessage,
   CaptureTabResponse,
   ChatTurn,
@@ -14,6 +16,7 @@ import type {
 } from '../src/shared/types';
 
 let questionHistory: ChatTurn[] = [];
+const activeRequests = new Map<string, AbortController>();
 
 function isAskAiMessage(message: unknown): message is AskAiMessage {
   if (!message || typeof message !== 'object') {
@@ -25,6 +28,18 @@ function isAskAiMessage(message: unknown): message is AskAiMessage {
     Boolean(candidate.payload) &&
     typeof candidate.payload?.promptText === 'string' &&
     Boolean(candidate.payload?.question)
+  );
+}
+
+function isCancelAiMessage(message: unknown): message is CancelAiMessage {
+  if (!message || typeof message !== 'object') {
+    return false;
+  }
+  const candidate = message as Partial<CancelAiMessage>;
+  return (
+    candidate.type === 'CANCEL_AI' &&
+    typeof candidate.payload?.requestId === 'string' &&
+    candidate.payload.requestId.length > 0
   );
 }
 
@@ -109,15 +124,22 @@ async function handleTestConnection(
 }
 
 async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
+  const {
+    requestId,
+    question,
+    promptText,
+    thinkingLevelOverride,
+    forceIncludeImages,
+    followUpHistory,
+  } = message.payload;
+
+  const controller = requestId ? new AbortController() : null;
+  if (requestId && controller) {
+    activeRequests.set(requestId, controller);
+  }
+
   try {
     const baseSettings = await loadSettings();
-    const {
-      question,
-      promptText,
-      thinkingLevelOverride,
-      forceIncludeImages,
-      followUpHistory,
-    } = message.payload;
 
     const settings = {
       ...baseSettings,
@@ -146,6 +168,7 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
       promptText,
       settings,
       activeHistory,
+      controller?.signal,
     );
 
     if (!isFollowUp && windowSize > 0) {
@@ -157,6 +180,17 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
 
     return result;
   } catch (err) {
+    if (
+      err instanceof RequestCancelledError ||
+      controller?.signal.aborted ||
+      (err instanceof Error && err.name === 'AbortError')
+    ) {
+      return {
+        ok: false,
+        error: 'Запрос отменён.',
+        aborted: true,
+      };
+    }
     const error =
       err instanceof Error && err.message
         ? err.message
@@ -165,6 +199,10 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
       ok: false,
       error,
     };
+  } finally {
+    if (requestId) {
+      activeRequests.delete(requestId);
+    }
   }
 }
 
@@ -184,6 +222,16 @@ export default defineBackground(() => {
 
     if (isTestConnectionMessage(message)) {
       return handleTestConnection(message);
+    }
+
+    if (isCancelAiMessage(message)) {
+      const controller = activeRequests.get(message.payload.requestId);
+      if (controller) {
+        controller.abort();
+        activeRequests.delete(message.payload.requestId);
+      }
+      const res: CancelAiResponse = { ok: true, cancelled: Boolean(controller) };
+      return Promise.resolve(res);
     }
 
     if (isAskAiMessage(message)) {

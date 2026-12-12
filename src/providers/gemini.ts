@@ -1,3 +1,8 @@
+import {
+  createFetchSignal,
+  RequestCancelledError,
+  waitWithSignal,
+} from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
 import type {
   AskAiSuccessResponse,
@@ -66,6 +71,7 @@ export async function askGemini(
   promptText: string,
   settings: ExtensionSettings,
   history: ChatTurn[] = [],
+  signal?: AbortSignal,
 ): Promise<AskAiSuccessResponse> {
   const apiKey = settings.geminiApiKey.trim();
   if (!apiKey) {
@@ -142,6 +148,7 @@ export async function askGemini(
   let rawText = '';
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    const fetchHandle = createFetchSignal(120_000, signal);
     try {
       response = await fetch(endpoint, {
         method: 'POST',
@@ -149,21 +156,26 @@ export async function askGemini(
           'Content-Type': 'application/json',
         },
         body: serializedBody,
-        signal: AbortSignal.timeout(120_000),
+        signal: fetchHandle.signal,
       });
     } catch (err) {
-      if (err instanceof Error && err.name === 'TimeoutError') {
+      if (fetchHandle.isCancelled()) {
+        throw new RequestCancelledError();
+      }
+      if (fetchHandle.isTimedOut() || (err instanceof Error && err.name === 'TimeoutError')) {
         throw new Error('Превышено время ожидания ответа от Gemini API (120 сек).');
       }
       const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
       throw new Error(
         `Не удалось подключиться к Gemini API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
       );
+    } finally {
+      fetchHandle.cleanup();
     }
 
     rawText = await response.text();
     if (response.status === 503 && attempt === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await waitWithSignal(1200, signal);
       continue;
     }
     break;

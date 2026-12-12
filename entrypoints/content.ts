@@ -3,10 +3,12 @@ import {
   applyWidgetsVisibility,
   isQuestionMounted,
   mountQuestionWidget,
+  refreshWidgetsToolbarMeta,
 } from '../src/moodle/widget';
 import {
   loadWidgetsHidden,
   saveWidgetsHidden,
+  SETTINGS_STORAGE_KEY,
   WIDGETS_HIDDEN_STORAGE_KEY,
 } from '../src/shared/storage';
 
@@ -101,10 +103,14 @@ export default defineContentScript({
       areaName: string,
     ): void => {
       if (areaName !== 'local') return;
-      const change = changes[WIDGETS_HIDDEN_STORAGE_KEY];
-      if (!change) return;
-      widgetsHidden = Boolean(change.newValue);
-      applyWidgetsVisibility(widgetsHidden);
+      const hiddenChange = changes[WIDGETS_HIDDEN_STORAGE_KEY];
+      if (hiddenChange) {
+        widgetsHidden = Boolean(hiddenChange.newValue);
+        applyWidgetsVisibility(widgetsHidden);
+      }
+      if (changes[SETTINGS_STORAGE_KEY]) {
+        refreshWidgetsToolbarMeta();
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);

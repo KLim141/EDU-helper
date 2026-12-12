@@ -1,3 +1,4 @@
+import { createFetchSignal, RequestCancelledError } from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
 import type {
   AskAiSuccessResponse,
@@ -45,6 +46,7 @@ export async function askClaude(
   promptText: string,
   settings: ExtensionSettings,
   history: ChatTurn[] = [],
+  signal?: AbortSignal,
 ): Promise<AskAiSuccessResponse> {
   const apiKey = settings.claudeApiKey.trim();
   if (!apiKey) {
@@ -92,6 +94,7 @@ export async function askClaude(
   }
 
   let response: Response;
+  const fetchHandle = createFetchSignal(120_000, signal);
   try {
     response = await fetch(CLAUDE_API_URL, {
       method: 'POST',
@@ -102,16 +105,21 @@ export async function askClaude(
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(120_000),
+      signal: fetchHandle.signal,
     });
   } catch (err) {
-    if (err instanceof Error && err.name === 'TimeoutError') {
+    if (fetchHandle.isCancelled()) {
+      throw new RequestCancelledError();
+    }
+    if (fetchHandle.isTimedOut() || (err instanceof Error && err.name === 'TimeoutError')) {
       throw new Error('Превышено время ожидания ответа от Anthropic Claude API (120 сек).');
     }
     const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
     throw new Error(
       `Не удалось подключиться к Anthropic Claude API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
     );
+  } finally {
+    fetchHandle.cleanup();
   }
 
   const rawText = await response.text();
