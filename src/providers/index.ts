@@ -7,8 +7,9 @@ import type {
 import { askClaude } from './claude';
 import { askGemini } from './gemini';
 import { askOpenAiCompat } from './openai-compat';
+import { askOpenCode } from './opencode';
 
-export { askClaude, askGemini, askOpenAiCompat };
+export { askClaude, askGemini, askOpenAiCompat, askOpenCode };
 
 export async function askConfiguredProvider(
   question: ParsedQuestion,
@@ -23,6 +24,8 @@ export async function askConfiguredProvider(
       return askOpenAiCompat(question, promptText, settings, history);
     case 'claude':
       return askClaude(question, promptText, settings, history);
+    case 'opencode':
+      return askOpenCode(question, promptText, settings, history);
     default: {
       const exhaustiveCheck: never = settings.provider;
       throw new Error(

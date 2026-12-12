@@ -1,4 +1,4 @@
-export type ProviderId = 'gemini' | 'openai-compat' | 'claude';
+export type ProviderId = 'gemini' | 'openai-compat' | 'claude' | 'opencode';
 export type ThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
 export type HistoryWindowSize = 0 | 5 | 10;
 
@@ -27,6 +27,11 @@ export interface ExtensionSettings {
   // Anthropic Claude
   claudeApiKey: string;
   claudeModel: string;
+  // OpenCode (сервер OpenCode, эндпоинт /api/experimental/generate/text)
+  opencodeBaseUrl: string;
+  opencodeToken: string;
+  opencodeModel: string;
+  opencodeLocation: string;
   // Shared prompt & context settings
   systemPrompt: string;
   contextNotes: string;
@@ -51,6 +56,10 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   openaiModel: 'llama3.2',
   claudeApiKey: '',
   claudeModel: 'claude-3-5-sonnet-latest',
+  opencodeBaseUrl: '',
+  opencodeToken: '',
+  opencodeModel: 'llamacpp/qwen4-local',
+  opencodeLocation: '',
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   contextNotes: '',
   contextProfiles: [],

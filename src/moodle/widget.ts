@@ -18,6 +18,7 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   gemini: 'Gemini',
   'openai-compat': 'OpenAI-compat',
   claude: 'Claude',
+  opencode: 'OpenCode',
 };
 
 const WIDGET_STYLES = `

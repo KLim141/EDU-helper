@@ -26,6 +26,7 @@
                 OpenAI-совместимый (Ollama / LM Studio / SSH / OpenRouter / Groq / OpenAI)
               </option>
               <option value="claude">Anthropic Claude</option>
+              <option value="opencode">OpenCode (сервер OpenCode / туннель)</option>
             </select>
           </div>
 
@@ -220,6 +221,82 @@
                 spellcheck="false"
                 placeholder="claude-3-5-sonnet-latest"
               />
+            </div>
+          </div>
+
+          <!-- OpenCode -->
+          <div class="provider-section" data-provider="opencode" hidden>
+            <div class="field">
+              <label for="opencode-base-url">Base URL сервера</label>
+              <input
+                id="opencode-base-url"
+                type="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://<route>.<tunnel>.opentunnel.xyz"
+              />
+              <p class="hint">
+                Адрес сервера OpenCode (локальный или внешний туннель). Путь
+                <code>/api/experimental/generate/text</code> добавится сам.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="opencode-token">Токен (пароль)</label>
+              <div class="input-with-toggle">
+                <input
+                  id="opencode-token"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="пароль из service.json сервера"
+                />
+                <button
+                  type="button"
+                  class="icon-btn toggle-visibility"
+                  data-target="opencode-token"
+                  aria-label="Показать или скрыть токен"
+                  title="Показать / скрыть"
+                >
+                  Показать
+                </button>
+              </div>
+              <p class="hint">
+                Пароль сервера OpenCode — поле <code>password</code> в
+                <code>~/.config/opencode/service.json</code>.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="opencode-model">Модель</label>
+              <input
+                id="opencode-model"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="llamacpp/qwen4-local"
+              />
+              <p class="hint">
+                Формат <code>providerID/modelID</code>. По умолчанию
+                <code>llamacpp/qwen4-local</code> — твоя Qwen4 на basalt.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="opencode-location">
+                Локация проекта <span class="optional">(каталог с opencode.json)</span>
+              </label>
+              <input
+                id="opencode-location"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="C:\path\to\project"
+              />
+              <p class="hint">
+                Каталог с <code>opencode.json</code>, где объявлен провайдер
+                <code>llamacpp</code>; оттуда сервер берёт baseURL твоего basalt.
+              </p>
             </div>
           </div>
         </section>

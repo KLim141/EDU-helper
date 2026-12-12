@@ -23,7 +23,12 @@ function getElement<T extends HTMLElement>(id: string): T {
 }
 
 function isProviderId(value: string): value is ProviderId {
-  return value === 'gemini' || value === 'openai-compat' || value === 'claude';
+  return (
+    value === 'gemini' ||
+    value === 'openai-compat' ||
+    value === 'claude' ||
+    value === 'opencode'
+  );
 }
 
 function isThinkingLevel(value: string): value is ThinkingLevel {
@@ -59,6 +64,11 @@ async function initPopup(): Promise<void> {
 
   const claudeApiKeyInput = getElement<HTMLInputElement>('claude-api-key');
   const claudeModelInput = getElement<HTMLInputElement>('claude-model');
+
+  const opencodeBaseUrlInput = getElement<HTMLInputElement>('opencode-base-url');
+  const opencodeTokenInput = getElement<HTMLInputElement>('opencode-token');
+  const opencodeModelInput = getElement<HTMLInputElement>('opencode-model');
+  const opencodeLocationInput = getElement<HTMLInputElement>('opencode-location');
 
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
@@ -185,6 +195,11 @@ async function initPopup(): Promise<void> {
 
     claudeApiKeyInput.value = settings.claudeApiKey;
     claudeModelInput.value = settings.claudeModel;
+
+    opencodeBaseUrlInput.value = settings.opencodeBaseUrl;
+    opencodeTokenInput.value = settings.opencodeToken;
+    opencodeModelInput.value = settings.opencodeModel;
+    opencodeLocationInput.value = settings.opencodeLocation;
 
     includeImagesCheckbox.checked = settings.includeImages;
     historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
@@ -344,6 +359,13 @@ async function initPopup(): Promise<void> {
       openaiModel: openaiModelInput.value.trim() || DEFAULT_SETTINGS.openaiModel,
       claudeApiKey: claudeApiKeyInput.value.trim(),
       claudeModel: claudeModelInput.value.trim() || DEFAULT_SETTINGS.claudeModel,
+      opencodeBaseUrl:
+        opencodeBaseUrlInput.value.trim() || DEFAULT_SETTINGS.opencodeBaseUrl,
+      opencodeToken: opencodeTokenInput.value.trim(),
+      opencodeModel:
+        opencodeModelInput.value.trim() || DEFAULT_SETTINGS.opencodeModel,
+      opencodeLocation:
+        opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
       contextNotes: manualContextNotes.trim(),
