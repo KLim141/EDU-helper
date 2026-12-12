@@ -786,12 +786,19 @@ function mountWidgetHost(
   askBtn.className = 'eh-btn eh-btn-primary';
   askBtn.textContent = 'Спросить ИИ';
 
+  const screenshotAskBtn = document.createElement('button');
+  screenshotAskBtn.type = 'button';
+  screenshotAskBtn.className = 'eh-btn eh-btn-primary';
+  screenshotAskBtn.textContent = 'Спросить скриншотом';
+  screenshotAskBtn.title =
+    'Сразу сделать скриншот блока вопроса и отправить его в ИИ';
+
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'eh-btn';
   copyBtn.textContent = 'Копировать промпт';
 
-  actions.append(askBtn, copyBtn);
+  actions.append(askBtn, screenshotAskBtn, copyBtn);
   toolbar.appendChild(actions);
 
   const resultContainer = document.createElement('div');
@@ -810,6 +817,8 @@ function mountWidgetHost(
     isLoading = loading;
     askBtn.disabled = loading;
     askBtn.textContent = loading ? 'Думаю…' : 'Спросить ИИ';
+    screenshotAskBtn.disabled = loading;
+    screenshotAskBtn.textContent = loading ? 'Думаю…' : 'Спросить скриншотом';
   };
 
   const renderLoadingState = (statusText = 'Запрашиваем ответ у ИИ…'): void => {
@@ -1081,6 +1090,10 @@ function mountWidgetHost(
 
   askBtn.addEventListener('click', () => {
     void runAsk();
+  });
+
+  screenshotAskBtn.addEventListener('click', () => {
+    void runAsk({ withScreenshot: true });
   });
 
   copyBtn.addEventListener('click', async () => {
