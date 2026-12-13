@@ -4,6 +4,7 @@ import {
   waitWithSignal,
 } from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
+import { traceProvider } from '../shared/trace';
 import type {
   AskAiSuccessResponse,
   ChatTurn,
@@ -20,6 +21,17 @@ interface OpenCodeGenerateResponse {
 // Сервер OpenCode ожидает HTTP Basic с фиксированным именем пользователя.
 const OPENCODE_BASIC_USER = 'opencode';
 const GENERATE_PATH = '/api/experimental/generate/text';
+
+// Ошибка HTTP с кодом статуса: нужна, чтобы отличать «сервер не принял тело»
+// (400/422 → пробуем следующий вариант) от сетевой ошибки / таймаута.
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
+}
 
 function toBasicAuth(user: string, pass: string): string {
   const bytes = new TextEncoder().encode(`${user}:${pass}`);
@@ -127,8 +139,10 @@ interface SessionMessageItem {
 
 const WAIT_TIMEOUT_MS = 90_000;
 const POLL_INTERVAL_MS = 2_000;
-// Ответ считается готовым, если текст ассистента не меняется столько опросов подряд.
-const STABLE_POLLS = 3;
+// Ответ считается готовым, если текст ассистента не меняется столько
+// опросов подряд. 8 опросов × 2 с = 16 с запаса: reasoning-модель может
+// «думать» между блоками текста дольше прежних 6 с и не обрываться раньше.
+const STABLE_POLLS = 8;
 
 function extractAssistantAnswer(items: SessionMessageItem[]): {
   answer: string;
@@ -171,8 +185,9 @@ async function askOpenCodeWithImages(
     url: string,
     init: RequestInit,
     timeoutMs: number,
+    sig?: AbortSignal,
   ): Promise<Response> => {
-    const handle = createFetchSignal(timeoutMs, signal);
+    const handle = createFetchSignal(timeoutMs, sig ?? signal);
     try {
       return await fetch(url, { ...init, signal: handle.signal });
     } finally {
@@ -183,7 +198,8 @@ async function askOpenCodeWithImages(
   const readJson = async (res: Response): Promise<unknown> => {
     const text = await res.text();
     if (!res.ok) {
-      throw new Error(
+      throw new HttpError(
+        res.status,
         `Ошибка OpenCode API (HTTP ${res.status})${
           extractErrorDetail(text) ? `: ${extractErrorDetail(text)}` : ''
         }`,
@@ -238,6 +254,13 @@ async function askOpenCodeWithImages(
       if (err instanceof RequestCancelledError || signal?.aborted) {
         throw err;
       }
+      // Следующий вариант тела пробует только «сервер не принял форму»
+      // (400/422). Сетевая ошибка или таймаут не заставляют крутить все три
+      // попытки подряд — сразу поднимаем наружу.
+      if (err instanceof HttpError && (err.status === 400 || err.status === 422)) {
+        continue;
+      }
+      throw err;
     }
   }
   if (!sessionId) {
@@ -246,10 +269,15 @@ async function askOpenCodeWithImages(
       : new Error('OpenCode не вернул идентификатор сессии.');
   }
 
+  void traceProvider(
+    'opencode',
+    `session ${sessionId} model=${modelRef ? `${modelRef.providerID}/${modelRef.id}` : 'default'} images=${images.length}`,
+  );
+
   const messagesUrl = `${baseUrl}/api/session/${sessionId}/message`;
-  const readMessages = async (): Promise<SessionMessageItem[]> => {
+  const readMessages = async (sig?: AbortSignal): Promise<SessionMessageItem[]> => {
     const res = (await readJson(
-      await jsonFetch(messagesUrl, { method: 'GET', headers }, 30_000),
+      await jsonFetch(messagesUrl, { method: 'GET', headers }, 30_000, sig),
     )) as { data?: SessionMessageItem[] };
     return Array.isArray(res.data) ? res.data : [];
   };
@@ -284,6 +312,7 @@ async function askOpenCodeWithImages(
         60_000,
       ),
     );
+    void traceProvider('opencode', 'prompt sent, waiting for answer');
 
     // 4. Ждём ответ: /wait и опрос сообщений идут параллельно, побеждает
     // тот, кто первым даст результат. Так «модель ответила, а /wait не
@@ -316,7 +345,7 @@ async function askOpenCodeWithImages(
         } finally {
           handle.cleanup();
         }
-        const { answer, summary } = extractAssistantAnswer(await readMessages());
+        const { answer, summary } = extractAssistantAnswer(await readMessages(stop.signal));
         lastSummary = summary;
         return answer || null;
       })();
@@ -331,7 +360,7 @@ async function askOpenCodeWithImages(
             return null;
           }
           try {
-            const { answer, summary } = extractAssistantAnswer(await readMessages());
+            const { answer, summary } = extractAssistantAnswer(await readMessages(stop.signal));
             lastSummary = summary;
             if (answer && answer === prev) {
               stable += 1;
@@ -358,6 +387,7 @@ async function askOpenCodeWithImages(
         throw new RequestCancelledError();
       }
       if (first && first.trim()) {
+        void traceProvider('opencode', `answer ${first.trim().length} chars`);
         return first.trim();
       }
       throw new Error(
@@ -371,10 +401,12 @@ async function askOpenCodeWithImages(
     }
   } finally {
     // 5. Убираем временную сессию (если она ещё работает — OpenCode остановит).
+    // Короткий таймаут: если сервер подвис, очистка не блокирует возврат ответа.
     try {
       await fetch(`${baseUrl}/api/session/${sessionId}`, {
         method: 'DELETE',
         headers,
+        signal: AbortSignal.timeout(5_000),
       });
     } catch {
       // очистка не должна ломать ответ
@@ -434,6 +466,12 @@ export async function askOpenCode(
       body.model = modelRef;
     }
 
+    void traceProvider(
+      'opencode',
+      `POST ${endpoint} model=${
+        modelRef ? `${modelRef.providerID}/${modelRef.id}` : 'default'
+      }`,
+    );
     const handle = createFetchSignal(120_000, signal);
     let response: Response;
     try {

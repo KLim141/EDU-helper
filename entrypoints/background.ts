@@ -1,5 +1,6 @@
 import { askConfiguredProvider, RequestCancelledError } from '../src/providers';
 import { loadSettings } from '../src/shared/storage';
+import { resetTrace } from '../src/shared/trace';
 import type {
   AskAiMessage,
   AskAiResponse,
@@ -146,6 +147,10 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
       geminiThinkingLevel: thinkingLevelOverride ?? baseSettings.geminiThinkingLevel,
       includeImages: forceIncludeImages ? true : baseSettings.includeImages,
     };
+
+    // Стартовая строка трассировки этого запроса: виджет не покажет логи
+    // предыдущего запроса или другого провайдера.
+    void resetTrace(settings.provider);
 
     const isFollowUp = Array.isArray(followUpHistory) && followUpHistory.length > 0;
     const windowSize = settings.historyWindowSize ?? 0;

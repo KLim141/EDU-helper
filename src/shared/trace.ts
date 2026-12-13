@@ -17,6 +17,17 @@ export async function traceProvider(label: string, detail = ''): Promise<void> {
   }
 }
 
+// Сбрасывает трассировку и пишет стартовую строку текущего запроса, чтобы
+// виджет под спиннером не показывал чужие/старые логи прошлого запроса.
+export async function resetTrace(label: string): Promise<void> {
+  try {
+    const line = `${new Date().toISOString()} ${label} request started`;
+    await browser.storage.local.set({ [TRACE_KEY]: [line] });
+  } catch {
+    // трассировка не должна ломать запрос
+  }
+}
+
 export async function lastTraceLine(): Promise<string> {
   try {
     const stored = await browser.storage.local.get(TRACE_KEY);
