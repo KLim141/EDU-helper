@@ -117,6 +117,7 @@ interface SessionMessagePart {
 interface SessionMessageItem {
   type?: string;
   info?: { role?: string };
+  content?: SessionMessagePart[];
   parts?: SessionMessagePart[];
 }
 
@@ -234,10 +235,10 @@ async function askOpenCodeWithImages(
     const items = Array.isArray(messages.data) ? messages.data : [];
     let answer = '';
     for (const item of items) {
-      if (item.type !== 'message' || item.info?.role !== 'assistant') {
+      if (item.type !== 'assistant' && item.info?.role !== 'assistant') {
         continue;
       }
-      const texts = (item.parts ?? [])
+      const texts = (item.content ?? item.parts ?? [])
         .filter((p) => p.type === 'text' && typeof p.text === 'string')
         .map((p) => p.text as string);
       if (texts.length) {
