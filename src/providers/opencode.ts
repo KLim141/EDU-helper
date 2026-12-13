@@ -154,6 +154,10 @@ async function askOpenCodeWithImages(
         }`,
       );
     }
+    // 204 и пустое тело — успех без содержимого (например, switch модели).
+    if (!text.trim()) {
+      return {};
+    }
     try {
       return JSON.parse(text);
     } catch {
