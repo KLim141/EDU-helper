@@ -1,5 +1,6 @@
 import { createFetchSignal, RequestCancelledError } from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
+import { traceProvider } from '../shared/trace';
 import type {
   AskAiSuccessResponse,
   ChatTurn,
@@ -134,6 +135,11 @@ export async function askOpenAiCompat(
 
   let response: Response;
   const fetchHandle = createFetchSignal(120_000, signal);
+  const startedAt = Date.now();
+  void traceProvider(
+    'openai',
+    `POST ${endpoint} model=${model} images=${validImages.length}`,
+  );
   try {
     response = await fetch(endpoint, {
       method: 'POST',
@@ -144,7 +150,17 @@ export async function askOpenAiCompat(
       }),
       signal: fetchHandle.signal,
     });
+    void traceProvider(
+      'openai',
+      `HTTP ${response.status} in ${Date.now() - startedAt}ms`,
+    );
   } catch (err) {
+    void traceProvider(
+      'openai',
+      `fetch failed in ${Date.now() - startedAt}ms: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
     if (fetchHandle.isCancelled()) {
       throw new RequestCancelledError();
     }
@@ -178,6 +194,7 @@ export async function askOpenAiCompat(
   }
 
   const answer = extractAnswerText(data.choices?.[0]?.message?.content);
+  void traceProvider('openai', `answer ${answer.length} chars`);
   if (!answer) {
     throw new Error('OpenAI-совместимый API вернул пустой ответ.');
   }

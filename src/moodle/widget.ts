@@ -1,5 +1,6 @@
 import { buildQuestionPrompt } from '../shared/prompt';
 import { loadSettings } from '../shared/storage';
+import { lastTraceLine } from '../shared/trace';
 import type {
   AskAiMessage,
   AskAiResponse,
@@ -234,6 +235,19 @@ const WIDGET_STYLES = `
   color: #475569;
   font-size: 13px;
   background: #f8fafc;
+}
+
+.eh-trace {
+  padding: 4px 12px 8px;
+  color: #64748b;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+  background: #f8fafc;
+  word-break: break-all;
+}
+
+.eh-trace:empty {
+  display: none;
 }
 
 .eh-error {
@@ -1073,6 +1087,36 @@ function mountWidgetHost(
   let localTurns: ChatTurn[] = [];
   let lastSuccess: CachedAnswer | null = null;
 
+  // Строка трассировки под спиннером: показывает последний лог провайдера,
+  // чтобы висющий запрос было видно, а не только спиннер.
+  let traceTimer: number | undefined;
+  let traceEl: HTMLElement | null = null;
+
+  const stopTracePoll = (): void => {
+    if (traceTimer !== undefined) {
+      window.clearInterval(traceTimer);
+      traceTimer = undefined;
+    }
+    traceEl = null;
+  };
+
+  const startTracePoll = (): void => {
+    stopTracePoll();
+    const el = document.createElement('div');
+    el.className = 'eh-trace';
+    traceEl = el;
+    resultContainer.appendChild(el);
+    const tick = (): void => {
+      void lastTraceLine().then((line) => {
+        if (traceEl) {
+          traceEl.textContent = line;
+        }
+      });
+    };
+    tick();
+    traceTimer = window.setInterval(tick, 2000);
+  };
+
   const setAskButtonLoading = (
     loading: boolean,
     activeButton: 'ask' | 'screenshot' = 'ask',
@@ -1120,9 +1164,11 @@ function mountWidgetHost(
     }
 
     resultContainer.appendChild(loadingRow);
+    startTracePoll();
   };
 
   const renderErrorState = (errorMessage: string): void => {
+    stopTracePoll();
     resultContainer.replaceChildren();
     resultContainer.hidden = false;
 
@@ -1136,6 +1182,7 @@ function mountWidgetHost(
     const reqId = activeRequestId;
     if (!reqId) return;
     activeRequestId = null;
+    stopTracePoll();
     setAskButtonLoading(false);
 
     const cancelMsg: CancelAiMessage = {
@@ -1274,6 +1321,7 @@ function mountWidgetHost(
     model: string,
     modeTag?: string,
   ): void => {
+    stopTracePoll();
     resultContainer.replaceChildren();
     resultContainer.hidden = false;
 

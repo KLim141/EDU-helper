@@ -1,4 +1,8 @@
-import { createFetchSignal, RequestCancelledError } from './abort';
+import {
+  createFetchSignal,
+  RequestCancelledError,
+  waitWithSignal,
+} from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
 import type {
   AskAiSuccessResponse,
@@ -121,14 +125,45 @@ interface SessionMessageItem {
   parts?: SessionMessagePart[];
 }
 
-// Сессионный путь: generate/text не принимает картинки (схема строгая:
-// только prompt+model), поэтому скриншоты уходят через временную сессию
-// с файловым вложением data-URL, затем ждём завершения и читаем ответ.
+const WAIT_TIMEOUT_MS = 90_000;
+const POLL_INTERVAL_MS = 2_000;
+// Ответ считается готовым, если текст ассистента не меняется столько опросов подряд.
+const STABLE_POLLS = 3;
+
+function extractAssistantAnswer(items: SessionMessageItem[]): {
+  answer: string;
+  summary: string;
+} {
+  let answer = '';
+  const summary: string[] = [];
+  for (const item of items) {
+    const role = item.type ?? item.info?.role ?? '?';
+    const parts = item.content ?? item.parts ?? [];
+    summary.push(`${role}[${parts.map((p) => p.type ?? '?').join(',')}]`);
+    if (item.type !== 'assistant' && item.info?.role !== 'assistant') {
+      continue;
+    }
+    const texts = parts
+      .filter((p) => p.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text as string);
+    if (texts.join('').trim()) {
+      answer = texts.join('\n');
+    }
+  }
+  return { answer: answer.trim(), summary: summary.join(' ') };
+}
+
+// Сессионный путь: generate/text не принимает картинки, поэтому скриншоты
+// уходят через временную сессию с data-URL вложением. Сессия создаётся с
+// запретом всех инструментов (иначе агент из agent-work с AGENTS.md/скиллами
+// может уйти в tool-цикл или встать на запросе разрешения, который некому
+// подтвердить). Ожидание — гонка между /wait и опросом сообщений.
 async function askOpenCodeWithImages(
   baseUrl: string,
   prompt: string,
   images: { mimeType: string; base64: string }[],
   modelRef: { id: string; providerID: string } | null,
+  location: string,
   headers: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<string> {
@@ -154,7 +189,6 @@ async function askOpenCodeWithImages(
         }`,
       );
     }
-    // 204 и пустое тело — успех без содержимого (например, switch модели).
     if (!text.trim()) {
       return {};
     }
@@ -165,18 +199,60 @@ async function askOpenCodeWithImages(
     }
   };
 
-  // 1. Временная сессия.
-  const created = (await readJson(
-    await jsonFetch(
-      `${baseUrl}/api/session`,
-      { method: 'POST', headers, body: '{}' },
-      30_000,
-    ),
-  )) as { data?: { id?: string } };
-  const sessionId = created.data?.id;
-  if (!sessionId) {
-    throw new Error('OpenCode не вернул идентификатор сессии.');
+  // 1. Временная сессия. Схема сервера строгая, поэтому пробуем от полной
+  // формы к простой: location + model + deny-all → без permissions → пустое
+  // тело с location в query (как у generate/text).
+  const dir = location.trim();
+  const full: Record<string, unknown> = { title: 'EDU-helper' };
+  if (dir) {
+    full.location = { directory: dir };
   }
+  if (modelRef) {
+    full.model = modelRef;
+  }
+  const attempts: { url: string; body: Record<string, unknown> }[] = [
+    {
+      url: `${baseUrl}/api/session`,
+      body: { ...full, permissions: [{ action: '*', resource: '*', effect: 'deny' }] },
+    },
+    { url: `${baseUrl}/api/session`, body: full },
+    { url: withLocation(`${baseUrl}/api/session`, dir), body: {} },
+  ];
+  let sessionId: string | undefined;
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    try {
+      const created = (await readJson(
+        await jsonFetch(
+          attempt.url,
+          { method: 'POST', headers, body: JSON.stringify(attempt.body) },
+          30_000,
+        ),
+      )) as { data?: { id?: string } };
+      sessionId = created.data?.id;
+      if (sessionId) {
+        break;
+      }
+    } catch (err) {
+      lastError = err;
+      if (err instanceof RequestCancelledError || signal?.aborted) {
+        throw err;
+      }
+    }
+  }
+  if (!sessionId) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('OpenCode не вернул идентификатор сессии.');
+  }
+
+  const messagesUrl = `${baseUrl}/api/session/${sessionId}/message`;
+  const readMessages = async (): Promise<SessionMessageItem[]> => {
+    const res = (await readJson(
+      await jsonFetch(messagesUrl, { method: 'GET', headers }, 30_000),
+    )) as { data?: SessionMessageItem[] };
+    return Array.isArray(res.data) ? res.data : [];
+  };
 
   try {
     // 2. Фиксируем модель из настроек расширения.
@@ -184,11 +260,7 @@ async function askOpenCodeWithImages(
       await readJson(
         await jsonFetch(
           `${baseUrl}/api/session/${sessionId}/model`,
-          {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ model: modelRef }),
-          },
+          { method: 'POST', headers, body: JSON.stringify({ model: modelRef }) },
           30_000,
         ),
       );
@@ -203,9 +275,9 @@ async function askOpenCodeWithImages(
           headers,
           body: JSON.stringify({
             text: prompt,
-            files: images.map((img) => ({
+            files: images.map((img, i) => ({
               uri: `data:${img.mimeType};base64,${img.base64}`,
-              name: 'screenshot.png',
+              name: `screenshot-${i + 1}.${img.mimeType.split('/')[1] || 'png'}`,
             })),
           }),
         },
@@ -213,54 +285,97 @@ async function askOpenCodeWithImages(
       ),
     );
 
-    // 4. Ждём завершения генерации.
-    const waited = await jsonFetch(
-      `${baseUrl}/api/experimental/session/${sessionId}/wait`,
-      { method: 'POST', headers },
-      240_000,
-    );
-    if (!waited.ok && waited.status !== 204) {
-      const text = await waited.text();
-      throw new Error(
-        `Ошибка ожидания сессии OpenCode (HTTP ${waited.status})${
-          extractErrorDetail(text) ? `: ${extractErrorDetail(text)}` : ''
-        }`,
-      );
-    }
-
-    // 5. Читаем последнее сообщение ассистента.
-    const messages = (await readJson(
-      await jsonFetch(
-        `${baseUrl}/api/session/${sessionId}/message`,
-        { method: 'GET', headers },
-        30_000,
-      ),
-    )) as { data?: SessionMessageItem[] };
-    const items = Array.isArray(messages.data) ? messages.data : [];
-    let answer = '';
-    for (const item of items) {
-      if (item.type !== 'assistant' && item.info?.role !== 'assistant') {
-        continue;
-      }
-      const texts = (item.content ?? item.parts ?? [])
-        .filter((p) => p.type === 'text' && typeof p.text === 'string')
-        .map((p) => p.text as string);
-      if (texts.length) {
-        answer = texts.join('\n');
-      }
-    }
-    if (!answer.trim()) {
-      throw new Error('OpenCode вернул пустой ответ по сессии со скриншотом.');
-    }
-    return answer.trim();
-  } finally {
-    // 6. Убираем временную сессию, чтобы не копилась.
+    // 4. Ждём ответ: /wait и опрос сообщений идут параллельно, побеждает
+    // тот, кто первым даст результат. Так «модель ответила, а /wait не
+    // вернулся» больше не вешает расширение.
+    const stop = new AbortController();
+    const onOuterAbort = (): void => stop.abort();
+    signal?.addEventListener('abort', onOuterAbort, { once: true });
+    let lastSummary = '';
     try {
-      await jsonFetch(
-        `${baseUrl}/api/session/${sessionId}`,
-        { method: 'DELETE', headers },
-        15_000,
+      const waitPromise = (async (): Promise<string | null> => {
+        const handle = createFetchSignal(WAIT_TIMEOUT_MS, stop.signal);
+        try {
+          const waited = await fetch(
+            `${baseUrl}/api/experimental/session/${sessionId}/wait`,
+            { method: 'POST', headers, signal: handle.signal },
+          );
+          if (!waited.ok && waited.status !== 204) {
+            const text = await waited.text();
+            throw new Error(
+              `Ошибка ожидания сессии OpenCode (HTTP ${waited.status})${
+                extractErrorDetail(text) ? `: ${extractErrorDetail(text)}` : ''
+              }`,
+            );
+          }
+        } catch (err) {
+          if (handle.isTimedOut() || stop.signal.aborted) {
+            return null; // дальше решает опрос / итоговое чтение
+          }
+          throw err;
+        } finally {
+          handle.cleanup();
+        }
+        const { answer, summary } = extractAssistantAnswer(await readMessages());
+        lastSummary = summary;
+        return answer || null;
+      })();
+
+      const pollPromise = (async (): Promise<string | null> => {
+        const deadline = Date.now() + WAIT_TIMEOUT_MS;
+        let prev = '';
+        let stable = 0;
+        while (Date.now() < deadline && !stop.signal.aborted) {
+          await waitWithSignal(POLL_INTERVAL_MS, stop.signal).catch(() => undefined);
+          if (stop.signal.aborted) {
+            return null;
+          }
+          try {
+            const { answer, summary } = extractAssistantAnswer(await readMessages());
+            lastSummary = summary;
+            if (answer && answer === prev) {
+              stable += 1;
+              if (stable >= STABLE_POLLS) {
+                return answer;
+              }
+            } else {
+              prev = answer;
+              stable = 0;
+            }
+          } catch {
+            // единичный сбой опроса не критичен
+          }
+        }
+        return null;
+      })();
+
+      const first = await Promise.race([
+        waitPromise.then((r) => (r ? r : pollPromise)),
+        pollPromise.then((r) => (r ? r : waitPromise)),
+      ]);
+      stop.abort();
+      if (signal?.aborted) {
+        throw new RequestCancelledError();
+      }
+      if (first && first.trim()) {
+        return first.trim();
+      }
+      throw new Error(
+        `OpenCode не вернул ответ за ${WAIT_TIMEOUT_MS / 1000} сек. Сообщения сессии: ${
+          lastSummary || 'нет'
+        }. Проверьте в TUI, нет ли вызова инструмента или запроса разрешения.`,
       );
+    } finally {
+      stop.abort();
+      signal?.removeEventListener('abort', onOuterAbort);
+    }
+  } finally {
+    // 5. Убираем временную сессию (если она ещё работает — OpenCode остановит).
+    try {
+      await fetch(`${baseUrl}/api/session/${sessionId}`, {
+        method: 'DELETE',
+        headers,
+      });
     } catch {
       // очистка не должна ломать ответ
     }
@@ -300,6 +415,7 @@ export async function askOpenCode(
       prompt,
       images,
       modelRef,
+      settings.opencodeLocation,
       headers,
       signal,
     );

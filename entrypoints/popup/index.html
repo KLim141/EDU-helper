@@ -97,6 +97,14 @@
                 <button
                   type="button"
                   class="preset-btn"
+                  data-base-url="http://100.94.0.18:8080/v1"
+                  data-model="Qwen4-35B-A3B"
+                >
+                  Basalt (Tailscale)
+                </button>
+                <button
+                  type="button"
+                  class="preset-btn"
                   data-base-url="http://localhost:11434/v1"
                   data-model="llama3.2"
                 >
@@ -147,8 +155,8 @@
                 placeholder="http://localhost:11434/v1"
               />
               <p class="hint">
-                Для удалённого сервера можно пробросить порт через SSH-туннель:
-                <code>ssh -L 11434:localhost:11434 user@host</code>
+                Basalt на другом ПК: адрес из Tailscale (<code>100.x.y.z:8080</code>)
+                или туннель <code>ssh -L 8080:localhost:8080 user@host</code>.
               </p>
             </div>
 
