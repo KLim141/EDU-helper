@@ -100,7 +100,8 @@ export async function askOpenAiCompat(
     headers['Authorization'] = `Bearer ${apiKey}`;
   }
 
-  if (endpoint.toLowerCase().includes('openrouter.ai')) {
+  const isOpenRouter = endpoint.toLowerCase().includes('openrouter.ai');
+  if (isOpenRouter) {
     headers['HTTP-Referer'] = 'https://edu.stankin.ru';
     headers['X-Title'] = 'EDU-helper';
   }
@@ -125,7 +126,21 @@ export async function askOpenAiCompat(
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }> = [];
   const systemPrompt = buildEffectiveSystemPrompt(settings);
   if (systemPrompt) {
-    messages.push({ role: 'system', content: systemPrompt });
+    // Для Claude через OpenRouter включаем явное кэширование системного промпта
+    // и .md-контекста (остальные OpenAI-compat модели кэшируют префикс сами).
+    const useAnthropicCacheControl = isOpenRouter && /^anthropic\//i.test(model);
+    messages.push({
+      role: 'system',
+      content: useAnthropicCacheControl
+        ? [
+            {
+              type: 'text',
+              text: systemPrompt,
+              cache_control: { type: 'ephemeral' },
+            },
+          ]
+        : systemPrompt,
+    });
   }
   for (const turn of history) {
     messages.push({ role: 'user', content: turn.user });

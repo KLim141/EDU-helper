@@ -90,7 +90,15 @@ export async function askClaude(
 
   const systemPrompt = buildEffectiveSystemPrompt(settings);
   if (systemPrompt) {
-    body.system = systemPrompt;
+    // Кэшируем системный промпт + .md-контекст на стороне Anthropic (5 мин TTL),
+    // чтобы не пересчитывать большой контекст на каждом вопросе.
+    body.system = [
+      {
+        type: 'text',
+        text: systemPrompt,
+        cache_control: { type: 'ephemeral' },
+      },
+    ];
   }
 
   let response: Response;
