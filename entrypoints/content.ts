@@ -4,8 +4,11 @@ import {
   isQuestionMounted,
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
+  setStealthMode,
+  triggerWidgetAsk,
 } from '../src/moodle/widget';
 import {
+  loadSettings,
   loadWidgetsHidden,
   saveWidgetsHidden,
   SETTINGS_STORAGE_KEY,
@@ -49,6 +52,10 @@ export default defineContentScript({
     void loadWidgetsHidden().then((hidden) => {
       widgetsHidden = hidden;
       applyWidgetsVisibility(widgetsHidden);
+    });
+
+    void loadSettings().then((settings) => {
+      setStealthMode(Boolean(settings.stealthMode));
     });
 
     mountAllQuestions(document, widgetsHidden);
@@ -95,6 +102,19 @@ export default defineContentScript({
         widgetsHidden = !widgetsHidden;
         applyWidgetsVisibility(widgetsHidden);
         void saveWidgetsHidden(widgetsHidden);
+        return;
+      }
+      // Alt+1 / Alt+2 — «Спросить ИИ» и «Спросить скриншотом» без мыши;
+      // работают и при скрытых виджетах (Alt+E) и в стелс-режиме.
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        (event.code === 'Digit1' || event.code === 'Digit2')
+      ) {
+        event.preventDefault();
+        triggerWidgetAsk(event.code === 'Digit1' ? 'ask' : 'screenshot');
       }
     };
 
@@ -110,6 +130,10 @@ export default defineContentScript({
       }
       if (changes[SETTINGS_STORAGE_KEY]) {
         refreshWidgetsToolbarMeta();
+        const next = changes[SETTINGS_STORAGE_KEY].newValue as
+          | { stealthMode?: boolean }
+          | undefined;
+        setStealthMode(Boolean(next?.stealthMode));
       }
     };
 

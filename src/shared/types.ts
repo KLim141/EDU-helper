@@ -53,6 +53,9 @@ export interface ExtensionSettings {
   activeContextProfileId: string;
   historyWindowSize: HistoryWindowSize;
   includeImages: boolean;
+  // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2,
+  // верный ответ отмечается точкой у правильного варианта.
+  stealthMode: boolean;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -83,6 +86,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   activeContextProfileId: '',
   historyWindowSize: 0,
   includeImages: true,
+  stealthMode: false,
 };
 
 export interface ExtractedImage {

@@ -99,6 +99,7 @@ async function initPopup(): Promise<void> {
   const opencodeLocationInput = getElement<HTMLInputElement>('opencode-location');
 
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
+  const stealthCheckbox = getElement<HTMLInputElement>('stealth-mode');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
   const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
   const rotationSelect = getElement<HTMLSelectElement>('opencode-session-rotation');
@@ -266,6 +267,7 @@ async function initPopup(): Promise<void> {
     opencodeLocationInput.value = settings.opencodeLocation;
 
     includeImagesCheckbox.checked = settings.includeImages;
+    stealthCheckbox.checked = settings.stealthMode ?? false;
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
     rotationSelect.value = String(
       settings.opencodeSessionRotation ?? DEFAULT_SETTINGS.opencodeSessionRotation,
@@ -478,6 +480,7 @@ async function initPopup(): Promise<void> {
       opencodeLocation:
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
+      stealthMode: stealthCheckbox.checked,
       opencodeKeepSession: keepSessionCheckbox.checked,
       opencodeSessionRotation: parseSessionRotation(rotationSelect.value),
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
