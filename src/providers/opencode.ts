@@ -4,6 +4,7 @@ import {
   waitWithSignal,
 } from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
+import { loadSettings } from '../shared/storage';
 import { traceProvider } from '../shared/trace';
 import type {
   AskAiSuccessResponse,
@@ -170,28 +171,89 @@ function extractAssistantAnswer(items: SessionMessageItem[]): {
 
 // Живая сессия OpenCode между запросами (галочка «Продолжать сессию» в
 // popup). Хранится в browser.storage.local, чтобы пережить перезапуск
-// background-воркера.
-const LIVE_SESSION_KEY = 'opencodeLiveSessionId';
+// background-воркера. Вместе с id хранятся отпечаток контекста и счётчик
+// вопросов для ротации.
+const LIVE_SESSION_KEY = 'opencodeLiveSession';
+// После стольких вопросов в сессии создаём новую: контекст не должен расти
+// бесконечно (вопросы + base64-скриншоты).
+const MAX_SESSION_QUESTIONS = 12;
 
-async function getLiveSessionId(): Promise<string | undefined> {
+interface LiveSessionRecord {
+  id: string;
+  fp: string;
+  count: number;
+}
+
+async function getLiveSession(): Promise<LiveSessionRecord | undefined> {
   try {
     const stored = await browser.storage.local.get(LIVE_SESSION_KEY);
-    const id = stored[LIVE_SESSION_KEY];
-    return typeof id === 'string' && id.trim() ? id : undefined;
+    const rec = stored[LIVE_SESSION_KEY] as LiveSessionRecord | undefined;
+    return rec && typeof rec.id === 'string' && rec.id ? rec : undefined;
   } catch {
     return undefined;
   }
 }
 
-async function setLiveSessionId(id: string | undefined): Promise<void> {
+async function setLiveSession(
+  rec: LiveSessionRecord | undefined,
+): Promise<void> {
   try {
-    if (id) {
-      await browser.storage.local.set({ [LIVE_SESSION_KEY]: id });
+    if (rec) {
+      await browser.storage.local.set({ [LIVE_SESSION_KEY]: rec });
     } else {
       await browser.storage.local.remove(LIVE_SESSION_KEY);
     }
   } catch {
     // сохранение сессии не должно ломать запрос
+  }
+}
+
+// Отпечаток контекста сессии: при смене системного промпта/.md-профиля,
+// базового адреса, модели или локации старую сессию нельзя переиспользовать.
+export function sessionFingerprint(
+  settings: ExtensionSettings,
+  baseUrl: string,
+  model: string,
+): string {
+  return [
+    buildEffectiveSystemPrompt(settings),
+    baseUrl,
+    model,
+    settings.opencodeLocation.trim(),
+  ].join('\n');
+}
+
+// Очередь сессионных запросов: при переиспользовании два вопроса подряд не
+// должны писать в одну сессию параллельно (ответы перепутались бы).
+let sessionQueue: Promise<unknown> = Promise.resolve();
+function withSessionQueue<T>(fn: () => Promise<T>): Promise<T> {
+  const run = sessionQueue.then(fn, fn);
+  sessionQueue = run.catch(() => undefined);
+  return run;
+}
+
+// Удалить живую сессию с сервера и из хранилища («Сбросить историю», отмена).
+export async function dropLiveSession(): Promise<void> {
+  const rec = await getLiveSession();
+  if (!rec) {
+    return;
+  }
+  await setLiveSession(undefined);
+  try {
+    const settings = await loadSettings();
+    const base = normalizeBaseUrl(settings.opencodeBaseUrl);
+    const token = settings.opencodeToken.trim();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Basic ${toBasicAuth(OPENCODE_BASIC_USER, token)}`,
+    };
+    await fetch(`${base}/api/session/${rec.id}`, {
+      method: 'DELETE',
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    // очистка не должна ломать вызывающий код
   }
 }
 
@@ -213,7 +275,8 @@ async function askOpenCodeWithImages(
   location: string,
   headers: Record<string, string>,
   keepSession: boolean,
-  liveSessionId: string | undefined,
+  live: LiveSessionRecord | undefined,
+  fp: string,
   signal?: AbortSignal,
 ): Promise<string> {
   const jsonFetch = async (
@@ -304,8 +367,46 @@ async function askOpenCodeWithImages(
       : new Error('OpenCode не вернул идентификатор сессии.');
   };
 
-  let reused = Boolean(liveSessionId);
-  let sessionId = liveSessionId;
+  const deleteSession = async (id: string): Promise<void> => {
+    try {
+      await fetch(`${baseUrl}/api/session/${id}`, {
+        method: 'DELETE',
+        headers,
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch {
+      // очистка не должна ломать запрос
+    }
+  };
+
+  // Переиспользуем только если отпечаток контекста совпадает и есть запас по
+  // ротации; иначе удаляем старую сессию и создаём новую.
+  let sessionId: string | undefined = live?.id;
+  if (sessionId && live && (live.fp !== fp || live.count >= MAX_SESSION_QUESTIONS)) {
+    await deleteSession(sessionId);
+    sessionId = undefined;
+  }
+  const reused = Boolean(sessionId);
+  // Новая сессия получает полный промпт (система + история + вопрос),
+  // у переиспользованной контекст уже есть — шлём только вопрос.
+  let prompt = reused ? promptText : buildPrompt(promptText, settings, history);
+  let count = (live?.count ?? 0) + 1;
+
+  const readMessages = async (
+    id: string,
+    sig?: AbortSignal,
+  ): Promise<SessionMessageItem[]> => {
+    const res = (await readJson(
+      await jsonFetch(
+        `${baseUrl}/api/session/${id}/message`,
+        { method: 'GET', headers },
+        30_000,
+        sig,
+      ),
+    )) as { data?: SessionMessageItem[] };
+    return Array.isArray(res.data) ? res.data : [];
+  };
+
   if (!sessionId) {
     sessionId = await createSession();
     void traceProvider(
@@ -318,33 +419,22 @@ async function askOpenCodeWithImages(
       `reuse session ${sessionId} images=${images.length}`,
     );
   }
-  // Новая сессия получает полный промпт (система + история + вопрос),
-  // у переиспользованной контекст уже есть — шлём только вопрос.
-  let prompt = reused ? promptText : buildPrompt(promptText, settings, history);
-
-  const messagesUrl = `${baseUrl}/api/session/${sessionId}/message`;
-  const readMessages = async (sig?: AbortSignal): Promise<SessionMessageItem[]> => {
-    const res = (await readJson(
-      await jsonFetch(messagesUrl, { method: 'GET', headers }, 30_000, sig),
-    )) as { data?: SessionMessageItem[] };
-    return Array.isArray(res.data) ? res.data : [];
-  };
 
   try {
-    // 2. Фиксируем модель из настроек расширения.
-    if (modelRef) {
+    const setModel = async (id: string): Promise<void> => {
+      if (!modelRef) {
+        return;
+      }
       await readJson(
         await jsonFetch(
-          `${baseUrl}/api/session/${sessionId}/model`,
+          `${baseUrl}/api/session/${id}/model`,
           { method: 'POST', headers, body: JSON.stringify({ model: modelRef }) },
           30_000,
         ),
       );
-    }
+    };
 
-    // 3. Промпт с картинками (data-URL как uri вложения). Если переиспользуемая
-    // сессия к этому моменту пропала с сервера (404/410), создаём новую и
-    // пересылаем полный промпт.
+    // 3. Промпт с картинками (data-URL как uri вложения).
     const sendPrompt = async (id: string, text: string): Promise<void> => {
       await readJson(
         await jsonFetch(
@@ -367,26 +457,35 @@ async function askOpenCodeWithImages(
     // Базовая точка до нового промпта: на переиспользованной сессии /wait
     // может вернуться сразу (сессия уже idle), и извлечение иначе возьмёт
     // старый последний ответ ассистента. Отбрасываем сообщения, которые были
-    // в сессии до промпта (по id, с фолбэком на позицию).
+    // в сессии до промпта (по id и по позиции).
     let baseCount = 0;
     const seenIds = new Set<string>();
-    try {
-      const pre = await readMessages(signal);
-      baseCount = pre.length;
-      for (const item of pre) {
-        if (item.id) {
-          seenIds.add(item.id);
-        }
-      }
-    } catch {
+    const readBaseline = async (): Promise<void> => {
       baseCount = 0;
-    }
+      seenIds.clear();
+      try {
+        const pre = await readMessages(sessionId!, signal);
+        baseCount = pre.length;
+        for (const item of pre) {
+          if (item.id) {
+            seenIds.add(item.id);
+          }
+        }
+      } catch {
+        baseCount = 0;
+      }
+    };
     const freshItems = (items: SessionMessageItem[]): SessionMessageItem[] =>
-      seenIds.size > 0
-        ? items.filter((item) => !item.id || !seenIds.has(item.id))
-        : items.slice(baseCount);
+      items.filter(
+        (item, idx) => idx >= baseCount && (!item.id || !seenIds.has(item.id)),
+      );
 
+    await readBaseline();
+
+    // 2–3. Модель и промпт. На пропавшей сессии любой шаг падает с 404/410 —
+    // пересоздаём сессию и пересылаем полный промпт.
     try {
+      await setModel(sessionId);
       await sendPrompt(sessionId, prompt);
     } catch (err) {
       if (
@@ -394,11 +493,11 @@ async function askOpenCodeWithImages(
         err instanceof HttpError &&
         (err.status === 404 || err.status === 410)
       ) {
-        reused = false;
-        void setLiveSessionId(undefined);
         sessionId = await createSession();
         prompt = buildPrompt(promptText, settings, history);
-        baseCount = 0;
+        count = 1;
+        await readBaseline();
+        await setModel(sessionId);
         await sendPrompt(sessionId, prompt);
       } else {
         throw err;
@@ -437,9 +536,20 @@ async function askOpenCodeWithImages(
         } finally {
           handle.cleanup();
         }
-        const { answer, summary } = extractAssistantAnswer(freshItems(await readMessages(stop.signal)));
+        const { answer, summary } = extractAssistantAnswer(
+          freshItems(await readMessages(sessionId!, stop.signal)),
+        );
         lastSummary = summary;
-        return answer || null;
+        if (!answer) {
+          return null;
+        }
+        // /wait на уже idle-сессии может вернуть частично сгенерированный
+        // текст: даём один интервал и берём более позднюю версию.
+        await waitWithSignal(POLL_INTERVAL_MS, stop.signal).catch(() => undefined);
+        const later = extractAssistantAnswer(
+          freshItems(await readMessages(sessionId!, stop.signal)),
+        ).answer;
+        return later || answer;
       })();
 
       const pollPromise = (async (): Promise<string | null> => {
@@ -452,7 +562,9 @@ async function askOpenCodeWithImages(
             return null;
           }
           try {
-            const { answer, summary } = extractAssistantAnswer(freshItems(await readMessages(stop.signal)));
+            const { answer, summary } = extractAssistantAnswer(
+              freshItems(await readMessages(sessionId!, stop.signal)),
+            );
             lastSummary = summary;
             if (answer && answer === prev) {
               stable += 1;
@@ -480,6 +592,13 @@ async function askOpenCodeWithImages(
       }
       if (first && first.trim()) {
         void traceProvider('opencode', `answer ${first.trim().length} chars`);
+        // 5. Успех: при галочке сохраняем сессию (отпечаток + счётчик),
+        // иначе удаляем временную.
+        if (keepSession) {
+          await setLiveSession({ id: sessionId, fp, count });
+        } else {
+          await deleteSession(sessionId);
+        }
         return first.trim();
       }
       throw new Error(
@@ -491,24 +610,17 @@ async function askOpenCodeWithImages(
       stop.abort();
       signal?.removeEventListener('abort', onOuterAbort);
     }
-  } finally {
-    if (keepSession) {
-      // 5a. Оставляем сессию жить для следующего запроса.
-      void setLiveSessionId(sessionId);
-    } else {
-      // 5b. Убираем временную сессию (если она ещё работает — OpenCode
-      // остановит). Короткий таймаут: если сервер подвис, очистка не
-      // блокирует возврат ответа.
-      try {
-        await fetch(`${baseUrl}/api/session/${sessionId}`, {
-          method: 'DELETE',
-          headers,
-          signal: AbortSignal.timeout(5_000),
-        });
-      } catch {
-        // очистка не должна ломать ответ
-      }
+  } catch (err) {
+    // Отмена: при галочке удаляем сессию (OpenCode остановит генерацию) и
+    // сбрасываем id, иначе следующий вопрос встанет в мёртвую сессию.
+    if (
+      keepSession &&
+      (err instanceof RequestCancelledError || signal?.aborted)
+    ) {
+      await deleteSession(sessionId);
+      await setLiveSession(undefined);
     }
+    throw err;
   }
 }
 
@@ -518,6 +630,7 @@ export async function askOpenCode(
   settings: ExtensionSettings,
   history: ChatTurn[] = [],
   signal?: AbortSignal,
+  isTest = false,
 ): Promise<AskAiSuccessResponse> {
   const base = normalizeBaseUrl(settings.opencodeBaseUrl);
   const token = settings.opencodeToken.trim();
@@ -538,16 +651,18 @@ export async function askOpenCode(
     : [];
 
   const keep = settings.opencodeKeepSession;
-  let liveSessionId: string | undefined;
+  const fp = sessionFingerprint(settings, base, settings.opencodeModel);
+  let live: LiveSessionRecord | undefined;
   if (keep) {
-    liveSessionId = await getLiveSessionId();
-  } else {
-    // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой.
-    const stale = await getLiveSessionId();
+    live = await getLiveSession();
+  } else if (!isTest) {
+    // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой. Тест
+    // («Проверить») живую сессию не трогает.
+    const stale = await getLiveSession();
     if (stale) {
-      void setLiveSessionId(undefined);
+      await setLiveSession(undefined);
       try {
-        await fetch(`${base}/api/session/${stale}`, {
+        await fetch(`${base}/api/session/${stale.id}`, {
           method: 'DELETE',
           headers,
           signal: AbortSignal.timeout(5_000),
@@ -560,18 +675,22 @@ export async function askOpenCode(
 
   let answer: string;
   if (images.length > 0 || keep) {
-    answer = await askOpenCodeWithImages(
-      base,
-      promptText,
-      settings,
-      history,
-      images,
-      modelRef,
-      settings.opencodeLocation,
-      headers,
-      keep,
-      liveSessionId,
-      signal,
+    // Очередь: два вопроса подряд не пишут в сессию параллельно.
+    answer = await withSessionQueue(() =>
+      askOpenCodeWithImages(
+        base,
+        promptText,
+        settings,
+        history,
+        images,
+        modelRef,
+        settings.opencodeLocation,
+        headers,
+        keep,
+        live,
+        fp,
+        signal,
+      ),
     );
   } else {
     const prompt = buildPrompt(promptText, settings, history);

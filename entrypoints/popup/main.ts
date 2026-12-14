@@ -133,11 +133,14 @@ async function initPopup(): Promise<void> {
       section.hidden = section.dataset.provider !== provider;
     }
     keepSessionRow.hidden = provider !== 'opencode';
+    syncHistoryEnabled();
   };
 
   // При продолжении сессии окно истории не нужно: история уже в сессии.
+  // Гейт активен только для OpenCode — у других провайдеров сессий нет.
   const syncHistoryEnabled = (): void => {
-    const disabled = keepSessionCheckbox.checked;
+    const disabled =
+      keepSessionCheckbox.checked && providerSelect.value === 'opencode';
     historyWindowSelect.disabled = disabled;
     historyDisabledHint.hidden = !disabled;
   };
