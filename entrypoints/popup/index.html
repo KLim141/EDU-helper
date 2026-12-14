@@ -317,6 +317,65 @@
           </div>
         </section>
 
+        <section class="card" id="appearance-section">
+          <div class="field">
+            <label for="widget-theme">Внешний вид виджета</label>
+            <select id="widget-theme" name="widgetTheme">
+              <option value="eos">Обычный (карточка под ЭОС, как сейчас)</option>
+              <option value="blend">В тон странице (прозрачный, под фон ЭОС)</option>
+            </select>
+            <p class="hint">
+              «В тон странице» — без карточки, рамки и тени: виджет берёт фон,
+              шрифт и цвет текста у окружающего вопроса и выглядит частью ЭОС.
+              Основные кнопки при этом остаются нативными зелёными, как «Назад».
+            </p>
+          </div>
+
+          <label class="checkbox-row" for="show-widget-logo">
+            <input id="show-widget-logo" type="checkbox" />
+            <span>Показывать логотип в виджете</span>
+          </label>
+
+          <div class="field">
+            <div class="label-row">
+              <span class="field-label">Логотип</span>
+              <div class="inline-actions">
+                <button type="button" id="upload-logo-btn" class="link-btn">
+                  Загрузить свой
+                </button>
+                <button
+                  type="button"
+                  id="remove-logo-btn"
+                  class="link-btn link-danger"
+                  hidden
+                >
+                  Убрать свой
+                </button>
+              </div>
+            </div>
+            <div class="logo-preview-row">
+              <img
+                id="widget-logo-preview"
+                class="logo-preview"
+                alt="МГТУ «СТАНКИН»"
+              />
+              <span id="widget-logo-source-label" class="hint">
+                Встроенный логотип СТАНКИН с шапки ЭОС.
+              </span>
+            </div>
+            <input
+              id="upload-logo-input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+              hidden
+            />
+            <p class="hint">
+              Свой логотип (PNG / SVG / JPG, до 512 КБ) заменит встроенный
+              СТАНКИН. Изменения темы и логотипа применяются после «Сохранить».
+            </p>
+          </div>
+        </section>
+
         <section class="card">
           <label class="checkbox-row" for="include-images">
             <input id="include-images" type="checkbox" />

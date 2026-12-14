@@ -43,3 +43,7 @@
 ## Stage 7 — Subject Context Profiles (`.md` files)
 - [x] Align on `.md` profile import/switching UX
 - [x] Implement `.md` subject context profiles in popup and storage
+
+## Stage 8 — Customizable Widget Appearance
+- [x] «В тон странице» (blend) theme: transparent surfaces, page font/color sampled from the question block
+- [x] Optional STANKIN logo in widget toolbar (built-in from edu.stankin.ru header, or user-uploaded image ≤512 KB)

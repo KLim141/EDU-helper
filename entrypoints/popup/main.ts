@@ -1,3 +1,4 @@
+import { STANKIN_LOGO_DATA_URL } from '../../src/shared/stankinLogo';
 import {
   loadSettings,
   saveSettings,
@@ -15,6 +16,7 @@ import {
   type TestConnectionMessage,
   type TestConnectionResponse,
   type ThinkingLevel,
+  type WidgetTheme,
 } from '../../src/shared/types';
 
 const LARGE_CONTEXT_BYTES = 25 * 1024;
@@ -57,6 +59,12 @@ function isOpenAiReasoningEffort(value: string): value is OpenAiReasoningEffort 
   );
 }
 
+function parseWidgetTheme(value: string): WidgetTheme {
+  return value === 'blend' ? 'blend' : DEFAULT_SETTINGS.widgetTheme;
+}
+
+const MAX_CUSTOM_LOGO_BYTES = 512 * 1024;
+
 function parseHistoryWindowSize(value: string): HistoryWindowSize {
   const num = Number(value);
   if (num === 5 || num === 10) return num;
@@ -98,6 +106,18 @@ async function initPopup(): Promise<void> {
   const opencodeModelInput = getElement<HTMLInputElement>('opencode-model');
   const opencodeLocationInput = getElement<HTMLInputElement>('opencode-location');
 
+  const widgetThemeSelect = getElement<HTMLSelectElement>('widget-theme');
+  const showWidgetLogoCheckbox =
+    getElement<HTMLInputElement>('show-widget-logo');
+  const widgetLogoPreview = getElement<HTMLImageElement>('widget-logo-preview');
+  const widgetLogoSourceLabel = getElement<HTMLSpanElement>(
+    'widget-logo-source-label',
+  );
+  const uploadLogoBtn = getElement<HTMLButtonElement>('upload-logo-btn');
+  const uploadLogoInput = getElement<HTMLInputElement>('upload-logo-input');
+  const removeLogoBtn = getElement<HTMLButtonElement>('remove-logo-btn');
+  const appearanceSection = getElement<HTMLElement>('appearance-section');
+
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
   const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
@@ -120,12 +140,15 @@ async function initPopup(): Promise<void> {
   let contextProfiles: ContextProfile[] = [];
   let activeContextProfileId = '';
   let manualContextNotes = '';
+  let customLogoDataUrl = '';
 
   // Режим окна загрузки: popup.html?upload=1. Firefox закрывает popup при
   // потере фокуса, поэтому нативный диалог выбора файла открывается в
   // отдельном окне, которое не закрывается по blur.
   const uploadMode =
     new URLSearchParams(window.location.search).get('upload') === '1';
+  const uploadTarget =
+    new URLSearchParams(window.location.search).get('target') ?? '';
 
   const saveBtn = getElement<HTMLButtonElement>('save-btn');
   const testBtn = getElement<HTMLButtonElement>('test-btn');
@@ -190,6 +213,14 @@ async function initPopup(): Promise<void> {
       const presetUrl = (btn.dataset.baseUrl ?? '').replace(/\/+$/, '');
       btn.classList.toggle('active', presetUrl.length > 0 && currentUrl === presetUrl);
     }
+  };
+
+  const syncLogoPreview = (): void => {
+    widgetLogoPreview.src = customLogoDataUrl || STANKIN_LOGO_DATA_URL;
+    widgetLogoSourceLabel.textContent = customLogoDataUrl
+      ? 'Ваш загруженный логотип (заменит встроенный СТАНКИН).'
+      : 'Встроенный логотип СТАНКИН с шапки ЭОС.';
+    removeLogoBtn.hidden = !customLogoDataUrl;
   };
 
   const updateContextSizeIndicator = (): void => {
@@ -264,6 +295,11 @@ async function initPopup(): Promise<void> {
     opencodeTokenInput.value = settings.opencodeToken;
     opencodeModelInput.value = settings.opencodeModel;
     opencodeLocationInput.value = settings.opencodeLocation;
+
+    widgetThemeSelect.value = parseWidgetTheme(settings.widgetTheme ?? '');
+    showWidgetLogoCheckbox.checked = settings.showWidgetLogo ?? false;
+    customLogoDataUrl = settings.customLogoDataUrl ?? '';
+    syncLogoPreview();
 
     includeImagesCheckbox.checked = settings.includeImages;
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
@@ -360,7 +396,12 @@ async function initPopup(): Promise<void> {
   });
 
   if (uploadMode) {
-    uploadMdBtn.focus();
+    if (uploadTarget === 'logo') {
+      appearanceSection.scrollIntoView();
+      uploadLogoBtn.focus();
+    } else {
+      uploadMdBtn.focus();
+    }
   }
 
   uploadMdInput.addEventListener('change', async () => {
@@ -416,6 +457,91 @@ async function initPopup(): Promise<void> {
 
     showToast(
       files.length === 1 ? 'Файл загружен (нажмите «Сохранить»)' : `Загружено файлов: ${files.length}`,
+      'success',
+    );
+  });
+
+  uploadLogoBtn.addEventListener('click', () => {
+    if (uploadMode) {
+      uploadLogoInput.click();
+      return;
+    }
+    // Та же ловушка, что и у .md: в Firefox popup закрывается при потере
+    // фокуса нативному диалогу — открываем окно загрузки с target=logo.
+    void browser.windows
+      .create({
+        url: `${browser.runtime.getURL('/popup.html')}?upload=1&target=logo`,
+        type: 'popup',
+        width: 460,
+        height: 640,
+      })
+      .catch(() => uploadLogoInput.click());
+  });
+
+  uploadLogoInput.addEventListener('change', async () => {
+    const file = uploadLogoInput.files?.[0];
+    uploadLogoInput.value = '';
+    if (!file) return;
+
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
+    if (!isImage) {
+      showToast('Нужен файл картинки (PNG, SVG, JPG…)', 'error');
+      return;
+    }
+    if (file.size > MAX_CUSTOM_LOGO_BYTES) {
+      showToast('Логотип больше 512 КБ — выберите файл поменьше', 'error');
+      return;
+    }
+
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    }).catch(() => '');
+
+    if (!dataUrl) {
+      showToast('Не удалось прочитать файл логотипа', 'error');
+      return;
+    }
+
+    customLogoDataUrl = dataUrl;
+    showWidgetLogoCheckbox.checked = true;
+    syncLogoPreview();
+
+    if (uploadMode) {
+      try {
+        await saveSettings({
+          customLogoDataUrl,
+          showWidgetLogo: true,
+          widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
+        });
+      } catch (error) {
+        console.error('[EDU-helper] Failed to save uploaded logo:', error);
+      }
+      window.close();
+      return;
+    }
+
+    showToast('Логотип загружен (нажмите «Сохранить»)', 'success');
+  });
+
+  removeLogoBtn.addEventListener('click', async () => {
+    customLogoDataUrl = '';
+    syncLogoPreview();
+    if (uploadMode) {
+      try {
+        await saveSettings({ customLogoDataUrl: '' });
+      } catch (error) {
+        console.error('[EDU-helper] Failed to remove custom logo:', error);
+      }
+      window.close();
+      return;
+    }
+    showToast(
+      'Свой логотип убран — будет встроенный СТАНКИН (нажмите «Сохранить»)',
       'success',
     );
   });
@@ -478,6 +604,9 @@ async function initPopup(): Promise<void> {
       opencodeLocation:
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
+      widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
+      showWidgetLogo: showWidgetLogoCheckbox.checked,
+      customLogoDataUrl,
       opencodeKeepSession: keepSessionCheckbox.checked,
       opencodeSessionRotation: parseSessionRotation(rotationSelect.value),
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),

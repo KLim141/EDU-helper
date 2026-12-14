@@ -78,7 +78,12 @@ export default defineContentScript({
       subtree: true,
     });
 
-    const onDomReady = (): void => mountAllQuestions(document, widgetsHidden);
+    const onDomReady = (): void => {
+      mountAllQuestions(document, widgetsHidden);
+      // К моменту DOMContentLoaded тема ЭОС уже применилась — перечитать
+      // настройки и пересемплировать фон/шрифт страницы для blend-темы.
+      refreshWidgetsToolbarMeta();
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', onDomReady, { once: true });
     }
