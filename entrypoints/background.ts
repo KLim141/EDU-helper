@@ -159,6 +159,12 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
     const settings = {
       ...baseSettings,
       geminiThinkingLevel: thinkingLevelOverride ?? baseSettings.geminiThinkingLevel,
+      openaiReasoningEffort:
+        thinkingLevelOverride === 'HIGH' &&
+        baseSettings.openaiReasoningEffort &&
+        baseSettings.openaiReasoningEffort !== 'xhigh'
+          ? ('high' as const)
+          : baseSettings.openaiReasoningEffort,
       includeImages: forceIncludeImages ? true : baseSettings.includeImages,
     };
 

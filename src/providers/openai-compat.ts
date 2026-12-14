@@ -148,21 +148,27 @@ export async function askOpenAiCompat(
   }
   messages.push({ role: 'user', content: userContent });
 
+  const reasoningEffort = settings.openaiReasoningEffort || '';
+  const requestBody: Record<string, unknown> = {
+    model,
+    messages,
+  };
+  if (reasoningEffort) {
+    requestBody.reasoning_effort = reasoningEffort;
+  }
+
   let response: Response;
   const fetchHandle = createFetchSignal(120_000, signal);
   const startedAt = Date.now();
   void traceProvider(
     'openai',
-    `POST ${endpoint} model=${model} images=${validImages.length}`,
+    `POST ${endpoint} model=${model} effort=${reasoningEffort || 'default'} images=${validImages.length}`,
   );
   try {
     response = await fetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        model,
-        messages,
-      }),
+      body: JSON.stringify(requestBody),
       signal: fetchHandle.signal,
     });
     void traceProvider(

@@ -1,5 +1,13 @@
 export type ProviderId = 'gemini' | 'openai-compat' | 'claude' | 'opencode';
 export type ThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
+export type OpenAiReasoningEffort =
+  | ''
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh';
 export type HistoryWindowSize = 0 | 5 | 10;
 
 export interface ChatTurn {
@@ -24,6 +32,7 @@ export interface ExtensionSettings {
   openaiBaseUrl: string;
   openaiApiKey: string;
   openaiModel: string;
+  openaiReasoningEffort: OpenAiReasoningEffort;
   // Anthropic Claude
   claudeApiKey: string;
   claudeModel: string;
@@ -59,6 +68,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   openaiBaseUrl: 'http://localhost:11434/v1',
   openaiApiKey: '',
   openaiModel: 'llama3.2',
+  openaiReasoningEffort: '',
   claudeApiKey: '',
   claudeModel: 'claude-3-5-sonnet-latest',
   opencodeBaseUrl: '',

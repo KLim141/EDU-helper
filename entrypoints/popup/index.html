@@ -186,6 +186,22 @@
                 placeholder="llama3.2"
               />
             </div>
+
+            <div class="field">
+              <label for="openai-reasoning-effort">Уровень рассуждений (Effort)</label>
+              <select id="openai-reasoning-effort" name="openaiReasoningEffort">
+                <option value="">По умолчанию (не передавать)</option>
+                <option value="none">None (без рассуждений)</option>
+                <option value="minimal">Minimal (минимальный)</option>
+                <option value="low">Low (низкий)</option>
+                <option value="medium">Medium (средний)</option>
+                <option value="high">High (высокий)</option>
+                <option value="xhigh">XHigh (максимальный)</option>
+              </select>
+              <p class="hint">
+                Передаёт <code>reasoning_effort</code> для reasoning-моделей (OpenAI o-серии / GPT-5 и др.). Для обычных моделей оставьте «По умолчанию».
+              </p>
+            </div>
           </div>
 
           <!-- Anthropic Claude -->
