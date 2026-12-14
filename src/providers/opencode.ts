@@ -397,7 +397,7 @@ async function askOpenCodeWithImages(
     await deleteSession(sessionId);
     sessionId = undefined;
   }
-  const reused = Boolean(sessionId);
+  let reused = Boolean(sessionId);
   // Новая сессия получает полный промпт (система + история + вопрос),
   // у переиспользованной контекст уже есть — шлём только вопрос.
   let prompt = reused ? promptText : buildPrompt(promptText, settings, history);
@@ -507,6 +507,7 @@ async function askOpenCodeWithImages(
         (err.status === 404 || err.status === 410)
       ) {
         sessionId = await createSession();
+        reused = false;
         prompt = buildPrompt(promptText, settings, history);
         count = 1;
         await readBaseline();
@@ -670,7 +671,7 @@ export async function askOpenCode(
   // живой сессии и подчистка — внутри очереди, иначе второй быстрый
   // запрос работал бы со старой записью (пропустил бы ротацию, завёл бы
   // вторую сессию или недосчитал счётчик).
-  const answer = await withSessionQueue(async (): Promise<string> => {
+  const run = async (): Promise<string> => {
     // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой, — на
     // любом запросе, не только сессионном. Тест («Проверить») её не трогает.
     if (!keep && !isTest) {
@@ -779,7 +780,11 @@ export async function askOpenCode(
       throw new Error('OpenCode API вернул пустой ответ.');
     }
     return text;
-  });
+  };
+  // Очередь нужна только сессионным запросам: generate/text снова идёт
+  // параллельно, и «Проверить» не ждёт за долгим запросом.
+  const answer =
+    images.length > 0 || keep ? await withSessionQueue(run) : await run();
 
   return {
     ok: true,
