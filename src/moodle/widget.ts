@@ -747,7 +747,7 @@ const SESSION_CACHE_PREFIX = 'edu_helper_ans_v1:';
 const SESSION_CACHE_MAX_ENTRIES = 60;
 
 const mountedQuestions = new WeakSet<HTMLElement>();
-const hostEntries: HostEntry[] = [];
+let hostEntries: HostEntry[] = [];
 let cachedSettings: ExtensionSettings | null = null;
 let settingsLoadPromise: Promise<ExtensionSettings> | null = null;
 
@@ -761,11 +761,18 @@ let lastPointer: { x: number; y: number } | null = null;
 const onPointerMove = (event: MouseEvent): void => {
   lastPointer = { x: event.clientX, y: event.clientY };
 };
+// При прокрутке клиентские координаты устаревают — сбрасываем, чтобы
+// Alt+1/2 не били по старому месту.
+const onScroll = (): void => {
+  lastPointer = null;
+};
 document.addEventListener('mousemove', onPointerMove, { passive: true });
+window.addEventListener('scroll', onScroll, { passive: true });
 
-/** Снять слушатель мыши при инвалидации контент-скрипта. */
+/** Снять слушатели при инвалидации контент-скрипта. */
 export function detachGlobalListeners(): void {
   document.removeEventListener('mousemove', onPointerMove);
+  window.removeEventListener('scroll', onScroll);
 }
 
 export function setWidgetsHidden(value: boolean): void {
@@ -1047,8 +1054,13 @@ export function isQuestionMounted(queEl: HTMLElement): boolean {
  * Shows/hides every mounted widget. When hidden the host is detached from the
  * DOM entirely (no trace left); when shown it is re-inserted at its old spot.
  */
-export function applyWidgetsVisibility(): void {
+function applyWidgetsVisibility(): void {
   const hide = widgetsHidden || stealthMode;
+  // Чистим записи вопросов, которые уже удалены из страницы, иначе массив
+  // только растёт на SPA-навигации.
+  hostEntries = hostEntries.filter(
+    (e) => e.parent.isConnected || e.host.parentNode,
+  );
   for (const entry of hostEntries) {
     if (hide) {
       if (entry.host.parentNode) entry.host.remove();

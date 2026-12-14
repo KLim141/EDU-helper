@@ -47,10 +47,14 @@ export default defineContentScript({
   main(ctx) {
     let widgetsHidden = false;
 
-    void loadWidgetsHidden().then((hidden) => {
-      widgetsHidden = hidden;
-      setWidgetsHidden(hidden);
-    });
+    void loadWidgetsHidden()
+      .then((hidden) => {
+        widgetsHidden = hidden;
+        setWidgetsHidden(hidden);
+      })
+      .catch(() => {
+        // storage недоступен — остаёмся видимыми
+      });
 
     void loadSettings()
       .then((settings) => {
