@@ -77,6 +77,7 @@ async function initPopup(): Promise<void> {
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
   const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
+  const historyDisabledHint = getElement<HTMLElement>('history-disabled-hint');
   const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
   const clearHistoryBtn = getElement<HTMLButtonElement>('clear-history-btn');
   const contextProfileSelect = getElement<HTMLSelectElement>('context-profile-select');
@@ -133,6 +134,14 @@ async function initPopup(): Promise<void> {
     }
     keepSessionRow.hidden = provider !== 'opencode';
   };
+
+  // При продолжении сессии окно истории не нужно: история уже в сессии.
+  const syncHistoryEnabled = (): void => {
+    const disabled = keepSessionCheckbox.checked;
+    historyWindowSelect.disabled = disabled;
+    historyDisabledHint.hidden = !disabled;
+  };
+  keepSessionCheckbox.addEventListener('change', syncHistoryEnabled);
 
   const syncActivePreset = (): void => {
     const currentUrl = openaiBaseUrlInput.value.trim().replace(/\/+$/, '');
@@ -216,6 +225,7 @@ async function initPopup(): Promise<void> {
 
     includeImagesCheckbox.checked = settings.includeImages;
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
+    syncHistoryEnabled();
     historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
     manualContextNotes = settings.contextNotes ?? '';
     contextProfiles = (settings.contextProfiles ?? []).map((p) => ({ ...p }));
