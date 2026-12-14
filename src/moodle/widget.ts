@@ -1060,7 +1060,8 @@ function clearStealthDots(): void {
 
 function stripMarkdownInline(s: string): string {
   return s
-    .replace(/[*_`~]/g, '')
+    .replace(/[*`~$]/g, '')
+    .replace(/(^|[\s(«"'])_+|_+([\s)»"',.:;!?]|$)/g, '$1$2')
     .replace(/^["'«»„“]+|["'«»„“]+$/g, '')
     .trim();
 }
@@ -1071,6 +1072,20 @@ function extractOptionParts(el: Element): {
   prefix: string;
 } {
   const clone = el.cloneNode(true) as Element;
+
+  // Сохраняем LaTeX-формулы MathJax v2/v3 и KaTeX до очистки служебных узлов.
+  clone.querySelectorAll('script[type^="math/tex"]').forEach((scriptEl) => {
+    const latex = (scriptEl.textContent ?? '').trim();
+    scriptEl.replaceWith(document.createTextNode(latex ? ` ${latex} ` : ''));
+  });
+  clone.querySelectorAll('mjx-container, .katex').forEach((mathEl) => {
+    const ann = mathEl.querySelector('annotation[encoding="application/x-tex"]');
+    const latex = (ann?.textContent ?? '').trim();
+    if (latex) {
+      mathEl.replaceWith(document.createTextNode(` ${latex} `));
+    }
+  });
+
   clone
     .querySelectorAll(
       '[data-eh-dot], .accesshide, .sr-only, .visually-hidden, .MathJax, .MathJax_Display, .MathJax_Preview, .MJX_Assistive_MathML, script, style',
@@ -1081,7 +1096,8 @@ function extractOptionParts(el: Element): {
   const rawPrefix = (numEl?.textContent ?? '').trim();
   if (numEl) numEl.remove();
 
-  const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const norm = (s: string): string =>
+    s.replace(/\$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
   const body = norm(clone.textContent ?? '');
   const prefix = norm(rawPrefix).replace(/[.)\]]+$/, '');
   const full = norm(`${rawPrefix} ${clone.textContent ?? ''}`);
