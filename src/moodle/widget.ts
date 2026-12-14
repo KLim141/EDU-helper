@@ -1,4 +1,5 @@
 import { buildQuestionPrompt } from '../shared/prompt';
+import { STANKIN_LOGO_DATA_URL } from '../shared/stankinLogo';
 import { loadSettings } from '../shared/storage';
 import { lastTraceLine } from '../shared/trace';
 import type {
@@ -447,6 +448,218 @@ const WIDGET_STYLES = `
 .eh-followup-input:focus {
   border-color: #639d56;
 }
+
+.eh-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-right: 2px;
+  user-select: none;
+}
+
+.eh-logo-wrap[hidden] {
+  display: none;
+}
+
+.eh-logo {
+  display: block;
+  height: 28px;
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+}
+
+.eh-brand[hidden] {
+  display: none;
+}
+
+/* --- Режим «В тон странице» (blend): прозрачные поверхности, цвета и шрифт
+   берутся у окружающего блока вопроса через CSS-переменные на хосте
+   (--eh-page-bg / --eh-page-color / --eh-page-font), которые выставляет
+   updateToolbarMeta() по данным samplePageStyles(). Виджет выглядит
+   частью страницы ЭОС. --- */
+
+.eh-card.eh-blend {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--eh-page-color, inherit);
+  font-family: var(--eh-page-font, inherit);
+}
+
+.eh-blend .eh-toolbar {
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.eh-blend .eh-logo {
+  height: 34px;
+}
+
+.eh-blend .eh-brand {
+  color: var(--eh-page-color, inherit);
+  opacity: 0.75;
+}
+
+.eh-blend .eh-btn {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 28%, transparent);
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-btn:hover:not(:disabled) {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 55%, transparent);
+  text-decoration: underline;
+}
+
+/* Основная кнопка в blend-режиме — как нативные зелёные кнопки ЭОС
+   («Назад», «Следующая страница»): тот же #639d56, квадратные углы. */
+.eh-blend .eh-btn-primary {
+  background: #639d56;
+  border-color: #558b49;
+  color: #ffffff;
+}
+
+.eh-blend .eh-btn-primary:hover:not(:disabled) {
+  background: #558b49;
+  border-color: #49783e;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.eh-blend .eh-btn-mini {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 28%, transparent);
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-btn-explain {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 28%, transparent);
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-btn-explain:hover:not(:disabled) {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 55%, transparent);
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-meta-chip {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 22%, transparent);
+  color: var(--eh-page-color, inherit);
+  opacity: 0.8;
+}
+
+.eh-blend .eh-meta-chip-profile {
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 22%, transparent);
+  background: transparent;
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-result {
+  border-top: 1px solid color-mix(in srgb, var(--eh-page-color, #333333) 18%, transparent);
+  background: transparent;
+}
+
+.eh-blend .eh-loading {
+  background: transparent;
+  color: var(--eh-page-color, inherit);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.eh-blend .eh-trace {
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.eh-blend .eh-error {
+  background: transparent;
+}
+
+.eh-blend .eh-summary-row {
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.eh-blend .eh-answer-pill {
+  background: transparent;
+  border: none;
+  padding-left: 0;
+  color: #3b6b31;
+}
+
+.eh-blend .eh-short-answer {
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-short-answer code {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 25%, transparent);
+  color: inherit;
+}
+
+.eh-blend .eh-badge {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 25%, transparent);
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-explanation {
+  border-top: 1px solid color-mix(in srgb, var(--eh-page-color, #333333) 18%, transparent);
+  background: transparent;
+  color: var(--eh-page-color, inherit);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.eh-blend .eh-explanation strong {
+  color: inherit;
+}
+
+.eh-blend .eh-explanation code {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 25%, transparent);
+  color: inherit;
+}
+
+.eh-blend .eh-explanation pre {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 25%, transparent);
+}
+
+.eh-blend .eh-followup-msg {
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 20%, transparent);
+  background: transparent;
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-followup-msg-user {
+  background: transparent;
+  border-left-color: color-mix(in srgb, var(--eh-page-color, #333333) 40%, transparent);
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-followup-msg-ai {
+  background: transparent;
+  color: var(--eh-page-color, inherit);
+}
+
+.eh-blend .eh-followup-form {
+  border-top-color: color-mix(in srgb, var(--eh-page-color, #333333) 18%, transparent);
+}
+
+.eh-blend .eh-followup-input {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 35%, transparent);
+  color: var(--eh-page-color, inherit);
+}
 `;
 
 /**
@@ -731,7 +944,7 @@ interface HostEntry {
   host: HTMLElement;
   parent: Node;
   next: Node | null;
-  updateToolbarMeta: (settings: ExtensionSettings) => void;
+  applySettings: (settings: ExtensionSettings) => void;
 }
 
 interface CachedAnswer {
@@ -880,6 +1093,34 @@ function getActiveToolbarMeta(settings: ExtensionSettings): {
   };
 }
 
+/**
+ * Снимает фон, цвет текста и шрифт окружающего блока вопроса — для
+ * blend-темы («В тон странице»). Фон фактически прозрачный (видна сама
+ * страница), переменная --eh-page-bg держится для будущих подкрасок.
+ */
+function samplePageStyles(el: HTMLElement): {
+  bg: string;
+  color: string;
+  fontFamily: string;
+} {
+  let node: HTMLElement | null = el;
+  let bg = '';
+  while (node) {
+    const candidate = window.getComputedStyle(node).backgroundColor;
+    if (candidate && candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') {
+      bg = candidate;
+      break;
+    }
+    node = node.parentElement;
+  }
+  const computed = window.getComputedStyle(el);
+  return {
+    bg: bg || '#ffffff',
+    color: computed.color || '#333333',
+    fontFamily: computed.fontFamily || 'inherit',
+  };
+}
+
 function ensureSettingsLoaded(): Promise<ExtensionSettings> {
   if (cachedSettings) {
     return Promise.resolve(cachedSettings);
@@ -889,7 +1130,7 @@ function ensureSettingsLoaded(): Promise<ExtensionSettings> {
       .then((settings) => {
         cachedSettings = settings;
         for (const entry of hostEntries) {
-          entry.updateToolbarMeta(settings);
+          entry.applySettings(settings);
         }
         return settings;
       })
@@ -904,7 +1145,7 @@ export function refreshWidgetsToolbarMeta(settings?: ExtensionSettings): void {
   if (settings) {
     cachedSettings = settings;
     for (const entry of hostEntries) {
-      entry.updateToolbarMeta(settings);
+      entry.applySettings(settings);
     }
     return;
   }
@@ -1013,6 +1254,17 @@ function mountWidgetHost(
   const toolbar = document.createElement('div');
   toolbar.className = 'eh-toolbar';
 
+  const logoWrap = document.createElement('span');
+  logoWrap.className = 'eh-logo-wrap';
+  logoWrap.hidden = true;
+
+  const logoImg = document.createElement('img');
+  logoImg.className = 'eh-logo';
+  logoImg.alt = 'МГТУ «СТАНКИН»';
+  logoImg.src = STANKIN_LOGO_DATA_URL;
+  logoWrap.appendChild(logoImg);
+  toolbar.appendChild(logoWrap);
+
   const brand = document.createElement('span');
   brand.className = 'eh-brand';
   brand.textContent = 'EDU-helper';
@@ -1046,6 +1298,23 @@ function mountWidgetHost(
   toolbar.appendChild(toolbarMeta);
 
   const updateToolbarMeta = (settings: ExtensionSettings): void => {
+    // Внешний вид: тема «В тон странице» + логотип (встроенный СТАНКИН или свой).
+    const isBlend = settings.widgetTheme === 'blend';
+    card.classList.toggle('eh-blend', isBlend);
+    if (isBlend) {
+      const page = samplePageStyles(queEl);
+      host.style.setProperty('--eh-page-bg', page.bg);
+      host.style.setProperty('--eh-page-color', page.color);
+      host.style.setProperty('--eh-page-font', page.fontFamily);
+    }
+    const showLogo = Boolean(settings.showWidgetLogo);
+    logoWrap.hidden = !showLogo;
+    brand.hidden = showLogo;
+    if (showLogo) {
+      logoImg.src =
+        settings.customLogoDataUrl?.trim() || STANKIN_LOGO_DATA_URL;
+    }
+
     const { modelLabel, profileName } = getActiveToolbarMeta(settings);
     toolbarMeta.replaceChildren();
 
@@ -1064,7 +1333,7 @@ function mountWidgetHost(
     toolbarMeta.appendChild(modelChip);
   };
 
-  hostEntries.push({ host, parent, next, updateToolbarMeta });
+  hostEntries.push({ host, parent, next, applySettings: updateToolbarMeta });
 
   if (cachedSettings) {
     updateToolbarMeta(cachedSettings);

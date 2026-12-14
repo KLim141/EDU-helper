@@ -9,6 +9,9 @@ export type OpenAiReasoningEffort =
   | 'high'
   | 'xhigh';
 export type HistoryWindowSize = 0 | 5 | 10;
+/** Внешний вид виджета под вопросом: обычная карточка ЭОС или прозрачный
+ *  режим «в тон странице» (фон/шрифт/цвет текста снимаются с окружающего DOM). */
+export type WidgetTheme = 'eos' | 'blend';
 
 export interface ChatTurn {
   user: string;
@@ -53,6 +56,11 @@ export interface ExtensionSettings {
   activeContextProfileId: string;
   historyWindowSize: HistoryWindowSize;
   includeImages: boolean;
+  // Внешний вид виджета (popup → «Внешний вид виджета»)
+  widgetTheme: WidgetTheme;
+  showWidgetLogo: boolean;
+  /** Собственный логотип (data URL загруженного файла); '' — встроенный СТАНКИН. */
+  customLogoDataUrl: string;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -83,6 +91,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   activeContextProfileId: '',
   historyWindowSize: 0,
   includeImages: true,
+  widgetTheme: 'eos',
+  showWidgetLogo: false,
+  customLogoDataUrl: '',
 };
 
 export interface ExtractedImage {
