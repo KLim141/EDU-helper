@@ -1,4 +1,8 @@
-import { loadSettings, saveSettings } from '../../src/shared/storage';
+import {
+  loadSettings,
+  saveSettings,
+  SETTINGS_STORAGE_KEY,
+} from '../../src/shared/storage';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_SYSTEM_PROMPT,
@@ -46,6 +50,14 @@ function parseHistoryWindowSize(value: string): HistoryWindowSize {
   return 0;
 }
 
+function parseSessionRotation(value: string): number {
+  const num = Number(value);
+  if (num === 0 || num === 10 || num === 15 || num === 25 || num === 30) {
+    return num;
+  }
+  return DEFAULT_SETTINGS.opencodeSessionRotation;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   void initPopup();
 });
@@ -71,6 +83,11 @@ async function initPopup(): Promise<void> {
   const opencodeLocationInput = getElement<HTMLInputElement>('opencode-location');
 
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
+  const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
+  const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
+  const rotationSelect = getElement<HTMLSelectElement>('opencode-session-rotation');
+  const rotationField = rotationSelect.closest<HTMLElement>('.field')!;
+  const historyDisabledHint = getElement<HTMLElement>('history-disabled-hint');
   const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
   const clearHistoryBtn = getElement<HTMLButtonElement>('clear-history-btn');
   const contextProfileSelect = getElement<HTMLSelectElement>('context-profile-select');
@@ -87,6 +104,12 @@ async function initPopup(): Promise<void> {
   let contextProfiles: ContextProfile[] = [];
   let activeContextProfileId = '';
   let manualContextNotes = '';
+
+  // Режим окна загрузки: popup.html?upload=1. Firefox закрывает popup при
+  // потере фокуса, поэтому нативный диалог выбора файла открывается в
+  // отдельном окне, которое не закрывается по blur.
+  const uploadMode =
+    new URLSearchParams(window.location.search).get('upload') === '1';
 
   const saveBtn = getElement<HTMLButtonElement>('save-btn');
   const testBtn = getElement<HTMLButtonElement>('test-btn');
@@ -119,7 +142,31 @@ async function initPopup(): Promise<void> {
     for (const section of providerSections) {
       section.hidden = section.dataset.provider !== provider;
     }
+    keepSessionRow.hidden = provider !== 'opencode';
+    syncHistoryEnabled();
+    syncRotationVisibility();
   };
+
+  // При продолжении сессии окно истории не нужно: история уже в сессии.
+  // Гейт активен только для OpenCode — у других провайдеров сессий нет.
+  const syncHistoryEnabled = (): void => {
+    const disabled =
+      keepSessionCheckbox.checked && providerSelect.value === 'opencode';
+    historyWindowSelect.disabled = disabled;
+    historyDisabledHint.hidden = !disabled;
+  };
+
+  // Ротация сессии видна только при включённой галочке и провайдере OpenCode.
+  const syncRotationVisibility = (): void => {
+    const show =
+      providerSelect.value === 'opencode' && keepSessionCheckbox.checked;
+    rotationField.hidden = !show;
+  };
+
+  keepSessionCheckbox.addEventListener('change', () => {
+    syncHistoryEnabled();
+    syncRotationVisibility();
+  });
 
   const syncActivePreset = (): void => {
     const currentUrl = openaiBaseUrlInput.value.trim().replace(/\/+$/, '');
@@ -202,6 +249,12 @@ async function initPopup(): Promise<void> {
     opencodeLocationInput.value = settings.opencodeLocation;
 
     includeImagesCheckbox.checked = settings.includeImages;
+    keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
+    rotationSelect.value = String(
+      settings.opencodeSessionRotation ?? DEFAULT_SETTINGS.opencodeSessionRotation,
+    );
+    syncHistoryEnabled();
+    syncRotationVisibility();
     historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
     manualContextNotes = settings.contextNotes ?? '';
     contextProfiles = (settings.contextProfiles ?? []).map((p) => ({ ...p }));
@@ -273,8 +326,25 @@ async function initPopup(): Promise<void> {
   });
 
   uploadMdBtn.addEventListener('click', () => {
-    uploadMdInput.click();
+    if (uploadMode) {
+      uploadMdInput.click();
+      return;
+    }
+    // Открываем диалог в отдельном окне: в Firefox popup закрывается,
+    // когда нативный диалог забирает фокус, и change-событие теряется.
+    void browser.windows
+      .create({
+        url: `${browser.runtime.getURL('/popup.html')}?upload=1`,
+        type: 'popup',
+        width: 460,
+        height: 300,
+      })
+      .catch(() => uploadMdInput.click());
   });
+
+  if (uploadMode) {
+    uploadMdBtn.focus();
+  }
 
   uploadMdInput.addEventListener('change', async () => {
     const files = Array.from(uploadMdInput.files ?? []);
@@ -310,6 +380,23 @@ async function initPopup(): Promise<void> {
     activeContextProfileId = lastProfileId;
     renderProfileSelect();
     syncTextareaFromActiveProfile();
+
+    if (uploadMode) {
+      // В окне загрузки профиль сразу сохраняется в настройки, а окно
+      // закрывается; основной popup обновится через storage.onChanged.
+      try {
+        await saveSettings({
+          contextProfiles: contextProfiles.map((p) => ({ ...p })),
+          activeContextProfileId,
+          contextNotes: manualContextNotes.trim(),
+        });
+      } catch (error) {
+        console.error('[EDU-helper] Failed to save uploaded profile:', error);
+      }
+      window.close();
+      return;
+    }
+
     showToast(
       files.length === 1 ? 'Файл загружен (нажмите «Сохранить»)' : `Загружено файлов: ${files.length}`,
       'success',
@@ -367,6 +454,8 @@ async function initPopup(): Promise<void> {
       opencodeLocation:
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
+      opencodeKeepSession: keepSessionCheckbox.checked,
+      opencodeSessionRotation: parseSessionRotation(rotationSelect.value),
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
       contextNotes: manualContextNotes.trim(),
       contextProfiles: contextProfiles.map((p) => ({ ...p })),
@@ -420,6 +509,16 @@ async function initPopup(): Promise<void> {
     } finally {
       saveBtn.disabled = false;
     }
+  });
+
+  // Профиль мог быть сохранён из окна загрузки — обновляем форму.
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes[SETTINGS_STORAGE_KEY]) {
+      return;
+    }
+    void loadSettings()
+      .then(applySettingsToForm)
+      .catch(() => undefined);
   });
 
   try {

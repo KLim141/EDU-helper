@@ -7,10 +7,10 @@ import type {
 import { askClaude } from './claude';
 import { askGemini } from './gemini';
 import { askOpenAiCompat } from './openai-compat';
-import { askOpenCode } from './opencode';
+import { askOpenCode, dropLiveSession } from './opencode';
 
 export { RequestCancelledError } from './abort';
-export { askClaude, askGemini, askOpenAiCompat, askOpenCode };
+export { askClaude, askGemini, askOpenAiCompat, askOpenCode, dropLiveSession };
 
 export async function askConfiguredProvider(
   question: ParsedQuestion,
@@ -18,6 +18,7 @@ export async function askConfiguredProvider(
   settings: ExtensionSettings,
   history: ChatTurn[] = [],
   signal?: AbortSignal,
+  isTest = false,
 ): Promise<AskAiSuccessResponse> {
   switch (settings.provider) {
     case 'gemini':
@@ -27,7 +28,7 @@ export async function askConfiguredProvider(
     case 'claude':
       return askClaude(question, promptText, settings, history, signal);
     case 'opencode':
-      return askOpenCode(question, promptText, settings, history, signal);
+      return askOpenCode(question, promptText, settings, history, signal, isTest);
     default: {
       const exhaustiveCheck: never = settings.provider;
       throw new Error(

@@ -307,6 +307,28 @@
             <span>Отправлять картинки из вопросов (если модель поддерживает)</span>
           </label>
 
+          <div id="opencode-keep-session-row" hidden>
+            <label class="checkbox-row" for="opencode-keep-session">
+              <input id="opencode-keep-session" type="checkbox" />
+              <span>Продолжать сессию OpenCode между запросами</span>
+            </label>
+            <p class="hint">
+              Сессия хранится в расширении и переиспользуется: большой
+              контекст (.md) не обрабатывается заново под каждый вопрос.
+              Без галочки сессия удаляется после каждого запроса.
+            </p>
+            <div class="field">
+              <label for="opencode-session-rotation">Ротация сессии</label>
+              <select id="opencode-session-rotation" name="opencodeSessionRotation">
+                <option value="10">Новая сессия после 10 вопросов</option>
+                <option value="15">После 15 вопросов</option>
+                <option value="25">После 25 вопросов</option>
+                <option value="30">После 30 вопросов</option>
+                <option value="0">Не сбрасывать</option>
+              </select>
+            </div>
+          </div>
+
           <div class="field">
             <div class="label-row">
               <label for="history-window-size">Окно истории вопросов</label>
@@ -319,6 +341,9 @@
               <option value="5">Помнить 5 вопросов (затем автосброс)</option>
               <option value="10">Помнить 10 вопросов (затем автосброс)</option>
             </select>
+            <p class="hint" id="history-disabled-hint" hidden>
+              Не нужно при продолжении сессии: история вопросов уже в сессии.
+            </p>
           </div>
 
           <div class="field">

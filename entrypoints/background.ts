@@ -1,4 +1,8 @@
-import { askConfiguredProvider, RequestCancelledError } from '../src/providers';
+import {
+  askConfiguredProvider,
+  dropLiveSession,
+  RequestCancelledError,
+} from '../src/providers';
 import { loadSettings } from '../src/shared/storage';
 import { resetTrace } from '../src/shared/trace';
 import type {
@@ -94,6 +98,9 @@ async function handleTestConnection(
       systemPrompt: 'Ответь одним словом: OK',
       contextNotes: '',
       includeImages: false,
+      // Тест не должен трогать живую сессию: иначе он создаёт сессию с
+      // тестовым промптом или пишет ping в рабочую сессию.
+      opencodeKeepSession: false,
     };
     const dummyQuestion: ParsedQuestion = {
       id: 'ping',
@@ -104,7 +111,14 @@ async function handleTestConnection(
       formulas: [],
       images: [],
     };
-    const result = await askConfiguredProvider(dummyQuestion, 'ping', testSettings, []);
+    const result = await askConfiguredProvider(
+      dummyQuestion,
+      'ping',
+      testSettings,
+      [],
+      undefined,
+      true,
+    );
     return {
       ok: true,
       latencyMs: Date.now() - startedAt,
@@ -217,6 +231,10 @@ export default defineBackground(() => {
     if (isClearHistoryMessage(message)) {
       const clearedCount = questionHistory.length;
       questionHistory = [];
+      // «Сбросить историю» также убивает живую сессию OpenCode.
+      void loadSettings()
+        .then((s) => (s.provider === 'opencode' ? dropLiveSession() : undefined))
+        .catch(() => undefined);
       const res: ClearHistoryResponse = { ok: true, clearedCount };
       return Promise.resolve(res);
     }
