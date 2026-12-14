@@ -394,7 +394,9 @@ async function askOpenCodeWithImages(
   // Новая сессия получает полный промпт (система + история + вопрос),
   // у переиспользованной контекст уже есть — шлём только вопрос.
   let prompt = reused ? promptText : buildPrompt(promptText, settings, history);
-  let count = (live?.count ?? 0) + 1;
+  // Счётчик вопросов: у новой сессии всегда 1, у переиспользованной — старый+1.
+  // Иначе после ротации счётчик переносится и сессия ротируется каждый запрос.
+  let count = reused ? (live?.count ?? 0) + 1 : 1;
 
   const readMessages = async (
     id: string,
@@ -615,14 +617,17 @@ async function askOpenCodeWithImages(
       signal?.removeEventListener('abort', onOuterAbort);
     }
   } catch (err) {
-    // Отмена: при галочке удаляем сессию (OpenCode остановит генерацию) и
-    // сбрасываем id, иначе следующий вопрос встанет в мёртвую сессию.
-    if (
-      keepSession &&
-      (err instanceof RequestCancelledError || signal?.aborted)
-    ) {
+    if (keepSession) {
+      // Отмена: удаляем сессию (OpenCode остановит генерацию) и сбрасываем
+      // id, иначе следующий вопрос встанет в мёртвую сессию.
+      if (err instanceof RequestCancelledError || signal?.aborted) {
+        await deleteSession(sessionId);
+        await setLiveSession(undefined);
+      }
+    } else {
+      // Без галочки сессия временная: удаляем при любой ошибке, таймауте и
+      // отмене (раньше DELETE стоял в finally и останавливал генерацию).
       await deleteSession(sessionId);
-      await setLiveSession(undefined);
     }
     throw err;
   }
@@ -656,32 +661,39 @@ export async function askOpenCode(
 
   const keep = settings.opencodeKeepSession;
   const fp = sessionFingerprint(settings, base, settings.opencodeModel);
-  let live: LiveSessionRecord | undefined;
-  if (keep) {
-    live = await getLiveSession();
-  } else if (!isTest) {
-    // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой. Тест
-    // («Проверить») живую сессию не трогает.
-    const stale = await getLiveSession();
-    if (stale) {
-      await setLiveSession(undefined);
-      try {
-        await fetch(`${base}/api/session/${stale.id}`, {
-          method: 'DELETE',
-          headers,
-          signal: AbortSignal.timeout(5_000),
-        });
-      } catch {
-        // очистка не должна ломать запрос
-      }
-    }
-  }
 
   let answer: string;
   if (images.length > 0 || keep) {
-    // Очередь: два вопроса подряд не пишут в сессию параллельно.
-    answer = await withSessionQueue(() =>
-      askOpenCodeWithImages(
+    // Очередь: два вопроса подряд не пишут в сессию параллельно. Чтение
+    // живой сессии и подчистка — внутри очереди, иначе второй быстрый
+    // запрос работал бы со старой записью (пропустил бы ротацию, завёл бы
+    // вторую сессию или недосчитал счётчик).
+    answer = await withSessionQueue(async () => {
+      let live: LiveSessionRecord | undefined;
+      if (keep) {
+        live = await getLiveSession();
+      } else if (!isTest) {
+        // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой. Тест
+        // («Проверить») живую сессию не трогает.
+        const stale = await getLiveSession();
+        if (stale) {
+          await setLiveSession(undefined);
+          try {
+            await fetch(`${base}/api/session/${stale.id}`, {
+              method: 'DELETE',
+              headers,
+              signal: AbortSignal.timeout(5_000),
+            });
+          } catch {
+            // очистка не должна ломать запрос
+          }
+        }
+      }
+      // Отменённый запрос, ещё стоящий в очереди, не трогает общую сессию.
+      if (signal?.aborted) {
+        throw new RequestCancelledError();
+      }
+      return askOpenCodeWithImages(
         base,
         promptText,
         settings,
@@ -694,8 +706,8 @@ export async function askOpenCode(
         live,
         fp,
         signal,
-      ),
-    );
+      );
+    });
   } else {
     const prompt = buildPrompt(promptText, settings, history);
     const endpoint = withLocation(
