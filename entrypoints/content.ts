@@ -1,10 +1,11 @@
 import { findQuestionElements } from '../src/moodle/parser';
 import {
-  applyWidgetsVisibility,
+  detachGlobalListeners,
   isQuestionMounted,
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
   setStealthMode,
+  setWidgetsHidden,
   triggerWidgetAsk,
 } from '../src/moodle/widget';
 import {
@@ -22,9 +23,6 @@ function mountAllQuestions(root: ParentNode = document, hidden = false): void {
   for (const queEl of questions) {
     if (isQuestionMounted(queEl)) continue;
     mountQuestionWidget(queEl, hidden);
-  }
-  if (hidden) {
-    applyWidgetsVisibility(true);
   }
 }
 
@@ -51,12 +49,16 @@ export default defineContentScript({
 
     void loadWidgetsHidden().then((hidden) => {
       widgetsHidden = hidden;
-      applyWidgetsVisibility(widgetsHidden);
+      setWidgetsHidden(hidden);
     });
 
-    void loadSettings().then((settings) => {
-      setStealthMode(Boolean(settings.stealthMode));
-    });
+    void loadSettings()
+      .then((settings) => {
+        setStealthMode(Boolean(settings.stealthMode));
+      })
+      .catch(() => {
+        // storage недоступен — остаёмся в обычном режиме
+      });
 
     mountAllQuestions(document, widgetsHidden);
 
@@ -100,7 +102,7 @@ export default defineContentScript({
       ) {
         event.preventDefault();
         widgetsHidden = !widgetsHidden;
-        applyWidgetsVisibility(widgetsHidden);
+        setWidgetsHidden(widgetsHidden);
         void saveWidgetsHidden(widgetsHidden);
         return;
       }
@@ -113,6 +115,8 @@ export default defineContentScript({
         !event.shiftKey &&
         (event.code === 'Digit1' || event.code === 'Digit2')
       ) {
+        const tag = (event.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         event.preventDefault();
         triggerWidgetAsk(event.code === 'Digit1' ? 'ask' : 'screenshot');
       }
@@ -126,7 +130,7 @@ export default defineContentScript({
       const hiddenChange = changes[WIDGETS_HIDDEN_STORAGE_KEY];
       if (hiddenChange) {
         widgetsHidden = Boolean(hiddenChange.newValue);
-        applyWidgetsVisibility(widgetsHidden);
+        setWidgetsHidden(widgetsHidden);
       }
       if (changes[SETTINGS_STORAGE_KEY]) {
         refreshWidgetsToolbarMeta();
@@ -144,6 +148,7 @@ export default defineContentScript({
       observer.disconnect();
       document.removeEventListener('DOMContentLoaded', onDomReady);
       window.removeEventListener('keydown', onKeyDown);
+      detachGlobalListeners();
       browser.storage.onChanged.removeListener(onStorageChanged);
       if (debounceTimer !== undefined) {
         window.clearTimeout(debounceTimer);
