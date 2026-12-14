@@ -7,7 +7,7 @@
 Скачайте последний архив из **[Releases](../../releases/latest)**:
 
 - **Chrome / Edge / Яндекс.Браузер / Brave:** распакуйте `edu-helper-*-chrome.zip` в постоянную папку → откройте `chrome://extensions/` → включите **Режим разработчика** → **Загрузить распакованное расширение**.
-- **Firefox:** откройте `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** → выберите `edu-helper-*-firefox.zip`.
+- **Firefox:** добавьте из [магазина расширений](https://addons.mozilla.org/ru/firefox/addon/edu-helper-stankin/).
 
 ## Быстрая настройка
 
