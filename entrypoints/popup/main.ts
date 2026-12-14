@@ -14,6 +14,7 @@ import {
   type HistoryWindowSize,
   type OpenAiReasoningEffort,
   type ProviderId,
+  type StealthDotDuration,
   type TestConnectionMessage,
   type TestConnectionResponse,
   type ThinkingLevel,
@@ -62,6 +63,12 @@ function isOpenAiReasoningEffort(value: string): value is OpenAiReasoningEffort 
 
 function parseWidgetTheme(value: string): WidgetTheme {
   return value === 'blend' ? 'blend' : DEFAULT_SETTINGS.widgetTheme;
+}
+
+function parseStealthDotDuration(value: string): StealthDotDuration {
+  const num = Number(value);
+  if (num === 1000 || num === 3000 || num === 5000) return num;
+  return DEFAULT_SETTINGS.stealthDotDuration;
 }
 
 const MAX_CUSTOM_LOGO_BYTES = 512 * 1024;
@@ -122,6 +129,10 @@ async function initPopup(): Promise<void> {
   const autoAskCheckbox = getElement<HTMLInputElement>('auto-ask');
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const stealthCheckbox = getElement<HTMLInputElement>('stealth-mode');
+  const stealthDotDurationSelect =
+    getElement<HTMLSelectElement>('stealth-dot-duration');
+  const stealthDotDurationField =
+    getElement<HTMLElement>('stealth-dot-duration-field');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
   const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
   const rotationSelect = getElement<HTMLSelectElement>('opencode-session-rotation');
@@ -236,6 +247,13 @@ async function initPopup(): Promise<void> {
     rotationField.hidden = !show;
   };
 
+  // Время жизни стелс-точки видно только при включённом стелс-режиме.
+  const syncStealthDotDurationVisibility = (): void => {
+    stealthDotDurationField.hidden = !stealthCheckbox.checked;
+  };
+
+  stealthCheckbox.addEventListener('change', syncStealthDotDurationVisibility);
+
   keepSessionCheckbox.addEventListener('change', () => {
     syncHistoryEnabled();
     syncRotationVisibility();
@@ -343,6 +361,10 @@ async function initPopup(): Promise<void> {
       settings.provider,
     );
     stealthCheckbox.checked = settings.stealthMode ?? false;
+    stealthDotDurationSelect.value = String(
+      settings.stealthDotDuration ?? DEFAULT_SETTINGS.stealthDotDuration,
+    );
+    syncStealthDotDurationVisibility();
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
     rotationSelect.value = String(
       settings.opencodeSessionRotation ?? DEFAULT_SETTINGS.opencodeSessionRotation,
@@ -570,6 +592,9 @@ async function initPopup(): Promise<void> {
           customLogoDataUrl,
           showWidgetLogo: true,
           widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
+          stealthDotDuration: parseStealthDotDuration(
+            stealthDotDurationSelect.value,
+          ),
         });
       } catch (error) {
         console.error('[EDU-helper] Failed to save uploaded logo:', error);
@@ -665,6 +690,9 @@ async function initPopup(): Promise<void> {
       showWidgetLogo: showWidgetLogoCheckbox.checked,
       customLogoDataUrl,
       stealthMode: stealthCheckbox.checked,
+      stealthDotDuration: parseStealthDotDuration(
+        stealthDotDurationSelect.value,
+      ),
       opencodeKeepSession: keepSessionCheckbox.checked,
       opencodeSessionRotation: parseSessionRotation(rotationSelect.value),
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),

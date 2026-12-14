@@ -497,11 +497,27 @@
               Виджет скрыт из DOM, верный ответ отмечается незаметной точкой у
               правильного варианта.
             </p>
+            <div class="field" id="stealth-dot-duration-field" hidden>
+              <label for="stealth-dot-duration">
+                Убирать точку у верного ответа через
+              </label>
+              <select id="stealth-dot-duration" name="stealthDotDuration">
+                <option value="1000">1 секунду</option>
+                <option value="3000">3 секунды</option>
+                <option value="5000">5 секунд</option>
+                <option value="0">Не убирать</option>
+              </select>
+              <p class="hint">
+                Точка у правильного варианта исчезает через выбранное время.
+                «Не убирать» — точка остаётся до следующего вопроса.
+              </p>
+            </div>
 
             <div class="hotkeys-box">
               <div class="hotkeys-title">Горячие клавиши на странице</div>
               <div class="hotkeys-grid">
                 <kbd>Alt+E</kbd><span>Скрыть / показать виджеты</span>
+                <kbd>Alt+S</kbd><span>Включить / выключить стелс-режим</span>
                 <kbd>Alt+1</kbd><span>Спросить ИИ</span>
                 <kbd>Alt+2</kbd><span>Спросить скриншотом</span>
                 <kbd>Alt+3</kbd><span>Переспросить глубже (HIGH)</span>

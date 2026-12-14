@@ -9,6 +9,8 @@ export type OpenAiReasoningEffort =
   | 'high'
   | 'xhigh';
 export type HistoryWindowSize = 0 | 5 | 10;
+/** Через сколько мс убирать стелс-точку у верного варианта; 0 — не убирать. */
+export type StealthDotDuration = 1000 | 3000 | 5000 | 0;
 /** Внешний вид виджета под вопросом: обычная карточка ЭОС или прозрачный
  *  режим «в тон странице» (фон/шрифт/цвет текста снимаются с окружающего DOM). */
 export type WidgetTheme = 'eos' | 'blend';
@@ -63,9 +65,11 @@ export interface ExtensionSettings {
   showWidgetLogo: boolean;
   /** Собственный логотип (data URL загруженного файла); '' — встроенный СТАНКИН. */
   customLogoDataUrl: string;
-  // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2,
+  // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2/Alt+3/Alt+S,
   // верный ответ отмечается точкой у правильного варианта.
   stealthMode: boolean;
+  /** Сколько держать стелс-точку: 1000/3000/5000 мс или 0 — не убирать. */
+  stealthDotDuration: StealthDotDuration;
   // Автоматический запрос ИИ при открытии страницы с вопросами (без нажатия «Спросить ИИ»).
   autoAsk: boolean;
 }
@@ -103,6 +107,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showWidgetLogo: false,
   customLogoDataUrl: '',
   stealthMode: false,
+  stealthDotDuration: 0,
   autoAsk: false,
 };
 
