@@ -504,8 +504,8 @@ async function initPopup(): Promise<void> {
       reader.readAsDataURL(file);
     }).catch(() => '');
 
-    if (!dataUrl) {
-      showToast('Не удалось прочитать файл логотипа', 'error');
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      showToast('Не удалось прочитать файл картинки', 'error');
       return;
     }
 

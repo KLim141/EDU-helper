@@ -44,6 +44,7 @@
 - [x] Align on `.md` profile import/switching UX
 - [x] Implement `.md` subject context profiles in popup and storage
 
-## Stage 8 — Customizable Widget Appearance
+## Stage 8 — Customizable Widget Appearance & Keyboard / Stealth Mode
 - [x] «В тон странице» (blend) theme: transparent surfaces, page font/color sampled from the question block
 - [x] Optional STANKIN logo in widget toolbar (built-in from edu.stankin.ru header, or user-uploaded image ≤512 KB)
+- [x] `Alt+1` / `Alt+2` hotkeys and stealth mode (hidden widget + subtle dot on the correct option)

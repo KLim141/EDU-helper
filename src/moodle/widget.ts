@@ -592,7 +592,7 @@ const WIDGET_STYLES = `
   background: transparent;
   border: none;
   padding-left: 0;
-  color: #3b6b31;
+  color: #639d56;
 }
 
 .eh-blend .eh-short-answer {
@@ -945,6 +945,7 @@ interface HostEntry {
   parent: Node;
   next: Node | null;
   applySettings: (settings: ExtensionSettings) => void;
+  syncStealthDot: () => void;
 }
 
 interface CachedAnswer {
@@ -982,10 +983,11 @@ const onScroll = (): void => {
 document.addEventListener('mousemove', onPointerMove, { passive: true });
 window.addEventListener('scroll', onScroll, { passive: true });
 
-/** Снять слушатели при инвалидации контент-скрипта. */
+/** Снять слушатели и стелс-точки при инвалидации контент-скрипта. */
 export function detachGlobalListeners(): void {
   document.removeEventListener('mousemove', onPointerMove);
   window.removeEventListener('scroll', onScroll);
+  clearStealthDots();
 }
 
 export function setWidgetsHidden(value: boolean): void {
@@ -995,7 +997,13 @@ export function setWidgetsHidden(value: boolean): void {
 
 export function setStealthMode(value: boolean): void {
   stealthMode = value;
-  if (!value) clearStealthDots();
+  if (value) {
+    for (const entry of hostEntries) {
+      entry.syncStealthDot();
+    }
+  } else {
+    clearStealthDots();
+  }
   applyWidgetsVisibility();
 }
 
@@ -1050,36 +1058,91 @@ function clearStealthDots(): void {
   document.querySelectorAll('[data-eh-dot]').forEach((el) => el.remove());
 }
 
+function stripMarkdownInline(s: string): string {
+  return s
+    .replace(/[*_`~]/g, '')
+    .replace(/^["'«»„“]+|["'«»„“]+$/g, '')
+    .trim();
+}
+
+function extractOptionParts(el: Element): {
+  full: string;
+  body: string;
+  prefix: string;
+} {
+  const clone = el.cloneNode(true) as Element;
+  clone
+    .querySelectorAll(
+      '[data-eh-dot], .accesshide, .sr-only, .visually-hidden, .MathJax, .MathJax_Display, .MathJax_Preview, .MJX_Assistive_MathML, script, style',
+    )
+    .forEach((node) => node.remove());
+
+  const numEl = clone.querySelector('.answernumber');
+  const rawPrefix = (numEl?.textContent ?? '').trim();
+  if (numEl) numEl.remove();
+
+  const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const body = norm(clone.textContent ?? '');
+  const prefix = norm(rawPrefix).replace(/[.)\]]+$/, '');
+  const full = norm(`${rawPrefix} ${clone.textContent ?? ''}`);
+  return { full, body, prefix };
+}
+
 /**
  * Стелс-режим: отметить верный вариант точкой прямо в DOM вопроса.
- * Старые точки сначала снимаются, иначе при повторном вопросе их было бы
- * несколько у разных вариантов.
+ * Матчит только по краткому ответу (без пояснения), чтобы упоминания
+ * неверных вариантов в пояснении не ставили лишних точек.
  */
-export function applyStealthDot(queEl: HTMLElement, answer: string): void {
+function applyStealthDot(queEl: HTMLElement, rawAnswer: string): void {
   clearStealthDotsIn(queEl);
   const answerEl = queEl.querySelector('.answer');
   if (!answerEl) return;
+
   const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  const ans = norm(answer);
+  const { shortAnswer } = splitAnswerAndExplanation(rawAnswer);
+  const ans = norm(stripMarkdownInline(shortAnswer || rawAnswer));
   if (!ans) return;
 
-  const rows = Array.from(
-    answerEl.querySelectorAll(':scope > .r0, :scope > .r1, .r0, .r1'),
-  );
+  const isCodeOnlyAnswer =
+    ans.length <= 16 && /^[a-zа-яё0-9.,;)\]\s]+$/i.test(ans);
+
+  const rows = Array.from(new Set(answerEl.querySelectorAll('.r0, .r1')));
   for (const row of rows) {
     const label =
       row.querySelector('[data-region="answer-label"]') ??
       row.querySelector('label') ??
       row;
-    const text = norm(label.textContent ?? '');
-    if (!text) continue;
-    const probe = text.length > 120 ? text.slice(0, 120) : text;
-    // Границы слова, чтобы «верно» не матчило «неверно».
-    const boundary = new RegExp(
-      `(^|[^a-zа-яё0-9])${escapeRegExp(probe)}($|[^a-zа-яё0-9])`,
-    );
-    const matched =
-      boundary.test(ans) || (ans.length >= 3 && text.startsWith(ans));
+    const { full, body, prefix } = extractOptionParts(label);
+    const candidate = body || full;
+    if (!candidate && !prefix) continue;
+
+    let matched = false;
+
+    if (isCodeOnlyAnswer && prefix) {
+      const codeBoundary = new RegExp(
+        `(^|[,;\\s])${escapeRegExp(prefix)}[.)\\]]?($|[,;\\s])`,
+      );
+      matched = codeBoundary.test(ans);
+    }
+
+    if (!matched && candidate) {
+      const probe = candidate.length > 120 ? candidate.slice(0, 120) : candidate;
+      // Границы слова, чтобы «верно» не матчило «неверно».
+      const boundary = new RegExp(
+        `(^|[^a-zа-яё0-9])${escapeRegExp(probe)}($|[^a-zа-яё0-9])`,
+      );
+      matched =
+        boundary.test(ans) || (ans.length >= 3 && candidate.startsWith(ans));
+    }
+
+    if (!matched && full && full !== candidate) {
+      const fullProbe = full.length > 120 ? full.slice(0, 120) : full;
+      const fullBoundary = new RegExp(
+        `(^|[^a-zа-яё0-9])${escapeRegExp(fullProbe)}($|[^a-zа-яё0-9])`,
+      );
+      matched = fullBoundary.test(ans);
+    }
+
     if (matched) {
       // Точка как обычная точка конца предложения: без жирного и без отступа.
       const dot = document.createElement('span');
@@ -1401,7 +1464,6 @@ function mountWidgetHost(
   const logoImg = document.createElement('img');
   logoImg.className = 'eh-logo';
   logoImg.alt = 'МГТУ «СТАНКИН»';
-  logoImg.src = STANKIN_LOGO_DATA_URL;
   logoWrap.appendChild(logoImg);
   toolbar.appendChild(logoWrap);
 
@@ -1473,7 +1535,17 @@ function mountWidgetHost(
     toolbarMeta.appendChild(modelChip);
   };
 
-  hostEntries.push({ host, parent, next, applySettings: updateToolbarMeta });
+  hostEntries.push({
+    host,
+    parent,
+    next,
+    applySettings: updateToolbarMeta,
+    syncStealthDot: () => {
+      if (stealthMode && lastSuccess && queEl.isConnected) {
+        applyStealthDot(queEl, lastSuccess.answer);
+      }
+    },
+  });
 
   if (cachedSettings) {
     updateToolbarMeta(cachedSettings);

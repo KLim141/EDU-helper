@@ -124,8 +124,16 @@ export default defineContentScript({
         !event.shiftKey &&
         (event.code === 'Digit1' || event.code === 'Digit2')
       ) {
-        const tag = (event.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const targetEl = event.target as HTMLElement | null;
+        const tag = targetEl?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          targetEl?.isContentEditable
+        ) {
+          return;
+        }
         event.preventDefault();
         triggerWidgetAsk(event.code === 'Digit1' ? 'ask' : 'screenshot');
       }
