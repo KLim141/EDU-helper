@@ -58,16 +58,20 @@ export interface ExtensionSettings {
   activeContextProfileId: string;
   historyWindowSize: HistoryWindowSize;
   includeImages: boolean;
+  /** Отдельная настройка отправки изображений (vision) для каждого провайдера. */
+  providerIncludeImages: Partial<Record<ProviderId, boolean>>;
   // Внешний вид виджета (popup → «Внешний вид виджета»)
   widgetTheme: WidgetTheme;
   showWidgetLogo: boolean;
   /** Собственный логотип (data URL загруженного файла); '' — встроенный СТАНКИН. */
   customLogoDataUrl: string;
-  // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2/Alt+S,
+  // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2/Alt+3/Alt+S,
   // верный ответ отмечается точкой у правильного варианта.
   stealthMode: boolean;
   /** Сколько держать стелс-точку: 1000/3000/5000 мс или 0 — не убирать. */
   stealthDotDuration: StealthDotDuration;
+  // Автоматический запрос ИИ при открытии страницы с вопросами (без нажатия «Спросить ИИ»).
+  autoAsk: boolean;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -98,12 +102,25 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   activeContextProfileId: '',
   historyWindowSize: 0,
   includeImages: true,
+  providerIncludeImages: {},
   widgetTheme: 'eos',
   showWidgetLogo: false,
   customLogoDataUrl: '',
   stealthMode: false,
   stealthDotDuration: 0,
+  autoAsk: false,
 };
+
+export function getEffectiveIncludeImages(
+  settings: ExtensionSettings,
+  provider: ProviderId = settings.provider,
+): boolean {
+  const perProvider = settings.providerIncludeImages?.[provider];
+  if (typeof perProvider === 'boolean') {
+    return perProvider;
+  }
+  return settings.includeImages;
+}
 
 export interface ExtractedImage {
   url: string;

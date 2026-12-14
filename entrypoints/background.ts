@@ -5,9 +5,10 @@ import {
 } from '../src/providers';
 import { loadSettings } from '../src/shared/storage';
 import { resetTrace } from '../src/shared/trace';
-import type {
-  AskAiMessage,
-  AskAiResponse,
+import {
+  getEffectiveIncludeImages,
+  type AskAiMessage,
+  type AskAiResponse,
   CancelAiMessage,
   CancelAiResponse,
   CaptureTabMessage,
@@ -165,7 +166,9 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
         baseSettings.openaiReasoningEffort !== 'xhigh'
           ? ('high' as const)
           : baseSettings.openaiReasoningEffort,
-      includeImages: forceIncludeImages ? true : baseSettings.includeImages,
+      includeImages: forceIncludeImages
+        ? true
+        : getEffectiveIncludeImages(baseSettings),
     };
 
     // Стартовая строка трассировки этого запроса: виджет не покажет логи

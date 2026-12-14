@@ -2,9 +2,10 @@ import { buildQuestionPrompt } from '../shared/prompt';
 import { STANKIN_LOGO_DATA_URL } from '../shared/stankinLogo';
 import { loadSettings } from '../shared/storage';
 import { lastTraceLine } from '../shared/trace';
-import type {
-  AskAiMessage,
-  AskAiResponse,
+import {
+  getEffectiveIncludeImages,
+  type AskAiMessage,
+  type AskAiResponse,
   CancelAiMessage,
   CaptureTabMessage,
   CaptureTabResponse,
@@ -141,6 +142,10 @@ const WIDGET_STYLES = `
 .eh-btn:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+}
+
+.eh-btn[hidden] {
+  display: none;
 }
 
 .eh-btn-primary {
@@ -946,6 +951,7 @@ interface HostEntry {
   next: Node | null;
   applySettings: (settings: ExtensionSettings) => void;
   syncStealthDot: () => void;
+  scheduleAutoAsk: () => void;
 }
 
 interface CachedAnswer {
@@ -965,10 +971,115 @@ let hostEntries: HostEntry[] = [];
 let cachedSettings: ExtensionSettings | null = null;
 let settingsLoadPromise: Promise<ExtensionSettings> | null = null;
 
-// Стелс-режим: виджеты не вставляются в DOM, но триггеры Alt+1/Alt+2 живут.
+// Стелс-режим: виджеты не вставляются в DOM, но триггеры Alt+1/Alt+2/Alt+3/Alt+S живут.
 let stealthMode = false;
 // Таймеры автоубирания точек (настройка stealthDotDuration): вопрос → timer.
 const dotRemovalTimers = new Map<HTMLElement, number>();
+// Автозапрос ИИ при заходе на страницу с вопросами (очередь по одному вопросу).
+let autoAskEnabled = false;
+let autoAskQueueRunning = false;
+let autoAskDrainTimer: number | undefined;
+const autoAskQueue: Array<{
+  host: HTMLElement;
+  queEl: HTMLElement;
+  run: () => Promise<void>;
+}> = [];
+// Не ждём DOMContentLoaded (на Moodle он тормозит на 4–5 с из-за скриптов в
+// подвале): короткой паузы + проверки закрытия блока `.que` достаточно.
+const AUTO_ASK_SETTLE_MS = 60;
+const AUTO_ASK_POLL_MS = 50;
+const AUTO_ASK_MAX_WAIT_MS = 3000;
+
+function isProviderConfigured(settings: ExtensionSettings): boolean {
+  switch (settings.provider) {
+    case 'gemini':
+      return settings.geminiApiKey.trim().length > 0;
+    case 'claude':
+      return settings.claudeApiKey.trim().length > 0;
+    case 'opencode':
+      return settings.opencodeBaseUrl.trim().length > 0;
+    case 'openai-compat':
+      return settings.openaiBaseUrl.trim().length > 0;
+  }
+}
+
+function isQuestionDomComplete(queEl: HTMLElement): boolean {
+  if (document.readyState !== 'loading') return true;
+  if (queEl.nextElementSibling !== null) return true;
+  if (queEl.parentElement?.nextElementSibling !== null) return true;
+  if (document.querySelector('.submitbtns, #page-footer') !== null) return true;
+  return false;
+}
+
+function waitForQuestionComplete(queEl: HTMLElement): Promise<void> {
+  if (isQuestionDomComplete(queEl)) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    let timerId: number | undefined;
+
+    const finish = (): void => {
+      if (timerId !== undefined) {
+        window.clearInterval(timerId);
+        timerId = undefined;
+      }
+      document.removeEventListener('DOMContentLoaded', finish);
+      resolve();
+    };
+
+    document.addEventListener('DOMContentLoaded', finish, { once: true });
+    timerId = window.setInterval(() => {
+      if (
+        !autoAskEnabled ||
+        !queEl.isConnected ||
+        isQuestionDomComplete(queEl) ||
+        Date.now() - startedAt >= AUTO_ASK_MAX_WAIT_MS
+      ) {
+        finish();
+      }
+    }, AUTO_ASK_POLL_MS);
+  });
+}
+
+function clearAutoAskTimer(): void {
+  if (autoAskDrainTimer !== undefined) {
+    window.clearTimeout(autoAskDrainTimer);
+    autoAskDrainTimer = undefined;
+  }
+}
+
+function scheduleAutoAskDrain(): void {
+  if (!autoAskEnabled || autoAskQueueRunning || autoAskQueue.length === 0) {
+    return;
+  }
+  if (autoAskDrainTimer !== undefined) {
+    return;
+  }
+  autoAskDrainTimer = window.setTimeout(() => {
+    autoAskDrainTimer = undefined;
+    void drainAutoAskQueue();
+  }, AUTO_ASK_SETTLE_MS);
+}
+
+async function drainAutoAskQueue(): Promise<void> {
+  if (autoAskQueueRunning) return;
+  autoAskQueueRunning = true;
+  try {
+    while (autoAskEnabled && autoAskQueue.length > 0) {
+      const nextItem = autoAskQueue.shift();
+      if (!nextItem) break;
+      await waitForQuestionComplete(nextItem.queEl);
+      if (!autoAskEnabled) break;
+      await nextItem.run();
+    }
+  } finally {
+    autoAskQueueRunning = false;
+    if (autoAskEnabled && autoAskQueue.length > 0) {
+      scheduleAutoAskDrain();
+    }
+  }
+}
 // Флаг Alt+E живёт здесь, чтобы setStealthMode не «раскрывал» скрытые виджеты.
 let widgetsHidden = false;
 // Последняя позиция мыши — чтобы Alt+1/2 били по тому вопросу, который
@@ -989,6 +1100,9 @@ window.addEventListener('scroll', onScroll, { passive: true });
 export function detachGlobalListeners(): void {
   document.removeEventListener('mousemove', onPointerMove);
   window.removeEventListener('scroll', onScroll);
+  autoAskEnabled = false;
+  clearAutoAskTimer();
+  autoAskQueue.length = 0;
   clearStealthDots();
 }
 
@@ -1014,15 +1128,31 @@ export function getStealthMode(): boolean {
   return stealthMode;
 }
 
+export function setAutoAsk(value: boolean): void {
+  const wasEnabled = autoAskEnabled;
+  autoAskEnabled = value;
+  if (!value) {
+    clearAutoAskTimer();
+    autoAskQueue.length = 0;
+    return;
+  }
+  if (!wasEnabled) {
+    for (const entry of hostEntries) {
+      entry.scheduleAutoAsk();
+    }
+  }
+}
+
 interface WidgetTrigger {
   queEl: HTMLElement;
   ask: () => void;
   screenshot: () => void;
+  deep: () => void;
 }
 let widgetTriggers: WidgetTrigger[] = [];
 
-/** Alt+1 / Alt+2: запуск «Спросить ИИ» / «Спросить скриншотом» для активного вопроса. */
-export function triggerWidgetAsk(mode: 'ask' | 'screenshot'): void {
+/** Alt+1 / Alt+2 / Alt+3: запуск «Спросить ИИ» / «Спросить скриншотом» / «Глубже (HIGH)» для активного вопроса. */
+export function triggerWidgetAsk(mode: 'ask' | 'screenshot' | 'deep'): void {
   // Чистим отсоединённые вопросы, чтобы не бить по detached-элементам.
   widgetTriggers = widgetTriggers.filter((t) => t.queEl.isConnected);
   if (widgetTriggers.length === 0) return;
@@ -1058,6 +1188,7 @@ export function triggerWidgetAsk(mode: 'ask' | 'screenshot'): void {
   if (!target) return;
 
   if (mode === 'screenshot') target.screenshot();
+  else if (mode === 'deep') target.deep();
   else target.ask();
 }
 
@@ -1568,6 +1699,9 @@ function mountWidgetHost(
         settings.customLogoDataUrl?.trim() || STANKIN_LOGO_DATA_URL;
     }
 
+    const imagesEnabled = getEffectiveIncludeImages(settings);
+    screenshotAskBtn.hidden = !imagesEnabled;
+
     const { modelLabel, profileName } = getActiveToolbarMeta(settings);
     toolbarMeta.replaceChildren();
 
@@ -1592,9 +1726,12 @@ function mountWidgetHost(
     next,
     applySettings: updateToolbarMeta,
     syncStealthDot: () => {
-      if (stealthMode && lastSuccess && queEl.isConnected) {
+      if (stealthMode && !isLoading && lastSuccess && queEl.isConnected) {
         applyStealthDot(queEl, lastSuccess.answer);
       }
+    },
+    scheduleAutoAsk: () => {
+      scheduleAutoAsk();
     },
   });
 
@@ -1732,6 +1869,9 @@ function mountWidgetHost(
         lastSuccess.model,
         lastSuccess.modeTag,
       );
+      if (stealthMode && queEl.isConnected) {
+        applyStealthDot(queEl, lastSuccess.answer);
+      }
     } else {
       resultContainer.replaceChildren();
       resultContainer.hidden = true;
@@ -1750,6 +1890,9 @@ function mountWidgetHost(
     const isDeep = options?.thinkingLevelOverride === 'HIGH';
     const isScreenshot = Boolean(options?.withScreenshot);
 
+    // Пока ИИ грузится, старой точки быть не должно — появится только с новым ответом.
+    clearStealthDotsIn(queEl);
+
     setAskButtonLoading(true, isScreenshot ? 'screenshot' : 'ask');
     renderLoadingState(
       isScreenshot
@@ -1766,9 +1909,28 @@ function mountWidgetHost(
       cachedSettings = settings;
       updateToolbarMeta(settings);
 
+      if (isScreenshot && !getEffectiveIncludeImages(settings)) {
+        stopTracePoll();
+        if (lastSuccess) {
+          renderSuccessState(
+            lastSuccess.answer,
+            lastSuccess.provider,
+            lastSuccess.model,
+            lastSuccess.modeTag,
+          );
+          if (stealthMode && queEl.isConnected) {
+            applyStealthDot(queEl, lastSuccess.answer);
+          }
+        } else {
+          resultContainer.replaceChildren();
+          resultContainer.hidden = true;
+        }
+        return;
+      }
+
       const question = await parseQuestionElement(
         queEl,
-        isScreenshot ? false : settings.includeImages,
+        isScreenshot ? false : getEffectiveIncludeImages(settings),
         scope,
       );
       if (activeRequestId !== requestId) return;
@@ -2045,6 +2207,30 @@ function mountWidgetHost(
     resultContainer.append(summaryRow, explanationBox);
   };
 
+  const scheduleAutoAsk = (): void => {
+    if (!autoAskEnabled || isLoading || lastSuccess || !queEl.isConnected) {
+      return;
+    }
+    if (autoAskQueue.some((item) => item.host === host)) {
+      return;
+    }
+    autoAskQueue.push({
+      host,
+      queEl,
+      run: async () => {
+        if (!autoAskEnabled || isLoading || lastSuccess || !queEl.isConnected) {
+          return;
+        }
+        const settings = await ensureSettingsLoaded();
+        if (!autoAskEnabled || !isProviderConfigured(settings)) {
+          return;
+        }
+        await runAsk();
+      },
+    });
+    scheduleAutoAskDrain();
+  };
+
   const restored = loadCachedAnswer(cacheKey);
   if (restored) {
     lastSuccess = restored;
@@ -2058,6 +2244,8 @@ function mountWidgetHost(
     if (stealthMode) {
       applyStealthDot(queEl, restored.answer);
     }
+  } else {
+    scheduleAutoAsk();
   }
 
   askBtn.addEventListener('click', () => {
@@ -2068,7 +2256,7 @@ function mountWidgetHost(
     void runAsk({ withScreenshot: true });
   });
 
-  // Триггеры для Alt+1/Alt+2: работают и когда виджет отсоединён (стелс).
+  // Триггеры для Alt+1/Alt+2/Alt+3: работают и когда виджет отсоединён (стелс).
   // На вопрос с несколькими якорями триггер один, иначе было бы N запросов.
   if (!widgetTriggers.some((t) => t.queEl === queEl)) {
     widgetTriggers.push({
@@ -2077,7 +2265,11 @@ function mountWidgetHost(
         void runAsk();
       },
       screenshot: () => {
+        if (screenshotAskBtn.hidden) return;
         void runAsk({ withScreenshot: true });
+      },
+      deep: () => {
+        void runAsk({ thinkingLevelOverride: 'HIGH' });
       },
     });
   }
