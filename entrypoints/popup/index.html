@@ -388,9 +388,24 @@
           </label>
           <p class="hint">
             В стелс-режиме управление только клавишами: Alt+1 — спросить ИИ,
-            Alt+2 — спросить скриншотом. Верный ответ отмечается точкой у
-            правильного варианта.
+            Alt+2 — спросить скриншотом, Alt+S — включить/выключить стелс.
+            Верный ответ отмечается точкой у правильного варианта.
           </p>
+          <div class="field" id="stealth-dot-duration-field" hidden>
+            <label for="stealth-dot-duration">
+              Убирать точку у верного ответа через
+            </label>
+            <select id="stealth-dot-duration" name="stealthDotDuration">
+              <option value="1000">1 секунду</option>
+              <option value="3000">3 секунды</option>
+              <option value="5000">5 секунд</option>
+              <option value="0">Не убирать</option>
+            </select>
+            <p class="hint">
+              Точка у правильного варианта исчезает через выбранное время.
+              «Не убирать» — точка остаётся до следующего вопроса.
+            </p>
+          </div>
 
           <div id="opencode-keep-session-row" hidden>
             <label class="checkbox-row" for="opencode-keep-session">

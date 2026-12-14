@@ -967,6 +967,8 @@ let settingsLoadPromise: Promise<ExtensionSettings> | null = null;
 
 // Стелс-режим: виджеты не вставляются в DOM, но триггеры Alt+1/Alt+2 живут.
 let stealthMode = false;
+// Таймеры автоубирания точек (настройка stealthDotDuration): вопрос → timer.
+const dotRemovalTimers = new Map<HTMLElement, number>();
 // Флаг Alt+E живёт здесь, чтобы setStealthMode не «раскрывал» скрытые виджеты.
 let widgetsHidden = false;
 // Последняя позиция мыши — чтобы Alt+1/2 били по тому вопросу, который
@@ -1005,6 +1007,11 @@ export function setStealthMode(value: boolean): void {
     clearStealthDots();
   }
   applyWidgetsVisibility();
+}
+
+/** Текущее состояние стелс-режима — для переключения по Alt+S. */
+export function getStealthMode(): boolean {
+  return stealthMode;
 }
 
 interface WidgetTrigger {
@@ -1056,6 +1063,10 @@ export function triggerWidgetAsk(mode: 'ask' | 'screenshot'): void {
 
 function clearStealthDots(): void {
   document.querySelectorAll('[data-eh-dot]').forEach((el) => el.remove());
+  for (const timer of dotRemovalTimers.values()) {
+    window.clearTimeout(timer);
+  }
+  dotRemovalTimers.clear();
 }
 
 function stripMarkdownInline(s: string): string {
@@ -1114,6 +1125,8 @@ function applyStealthDot(queEl: HTMLElement, rawAnswer: string): void {
   const answerEl = queEl.querySelector('.answer');
   if (!answerEl) return;
 
+  let dotPlaced = false;
+
   const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
   const { shortAnswer } = splitAnswerAndExplanation(rawAnswer);
   const ans = norm(stripMarkdownInline(shortAnswer || rawAnswer));
@@ -1165,12 +1178,31 @@ function applyStealthDot(queEl: HTMLElement, rawAnswer: string): void {
       dot.setAttribute('data-eh-dot', '1');
       dot.textContent = '.';
       label.appendChild(dot);
+      dotPlaced = true;
     }
+  }
+
+  // Автоубирание точки через заданное время (0 — не убирать). Предыдущий
+  // таймер уже снят clearStealthDotsIn в начале функции.
+  const duration = cachedSettings?.stealthDotDuration ?? 0;
+  if (dotPlaced && duration > 0) {
+    dotRemovalTimers.set(
+      queEl,
+      window.setTimeout(() => {
+        dotRemovalTimers.delete(queEl);
+        clearStealthDotsIn(queEl);
+      }, duration),
+    );
   }
 }
 
 function clearStealthDotsIn(queEl: HTMLElement): void {
   queEl.querySelectorAll('[data-eh-dot]').forEach((el) => el.remove());
+  const timer = dotRemovalTimers.get(queEl);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    dotRemovalTimers.delete(queEl);
+  }
 }
 
 function escapeRegExp(s: string): string {
@@ -1344,6 +1376,9 @@ function ensureSettingsLoaded(): Promise<ExtensionSettings> {
         cachedSettings = settings;
         for (const entry of hostEntries) {
           entry.applySettings(settings);
+          // Настройки могли загрузиться уже после включения стелса —
+          // переприменить точки, чтобы подхватить stealthDotDuration.
+          entry.syncStealthDot();
         }
         return settings;
       })

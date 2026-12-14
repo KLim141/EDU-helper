@@ -49,3 +49,13 @@ npm run build:firefox  # Firefox MV2 -> .output/firefox-mv2
 npm run zip            # архив Chrome
 npm run zip:firefox    # архив Firefox
 ```
+
+## Восстановление исходного кода
+
+Здесь описано, как воссоздать точную копию кода дополнения и собрать её с нуля.
+
+**Среда и требования к системе.** Собрано и проверялось на Windows 11 (оболочка PowerShell); подойдёт и другая ОС с Node.js. Нужен **Node.js 20+** вместе с npm — он ставится вместе с Node.js (например, `winget install OpenJS.NodeJS`). После установки убедитесь командами `node -v` и `npm -v`.
+
+**Исходный код.** Возьмите репозиторий EDU-helper и перейдите к тегу нужной версии (например, `v0.6.1`). Все зависимости описаны в `package.json` и фиксируются в `package-lock.json`, внешних инструментов кроме Node.js/npm нет.
+
+**Сборка.** Все технические действия выполняются npm-скриптами из раздела «Сборка из исходников»: `npm ci` ставит зависимости, `npm run compile` проверяет типы, `npm run build` и `npm run build:firefox` собирают под Chrome MV3 и Firefox MV2, а `npm run zip` / `npm run zip:firefox` упаковывают их в архивы для установки.

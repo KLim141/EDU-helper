@@ -1,6 +1,7 @@
 import { findQuestionElements } from '../src/moodle/parser';
 import {
   detachGlobalListeners,
+  getStealthMode,
   isQuestionMounted,
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
@@ -11,6 +12,7 @@ import {
 import {
   loadSettings,
   loadWidgetsHidden,
+  saveSettings,
   saveWidgetsHidden,
   SETTINGS_STORAGE_KEY,
   WIDGETS_HIDDEN_STORAGE_KEY,
@@ -113,6 +115,34 @@ export default defineContentScript({
         widgetsHidden = !widgetsHidden;
         setWidgetsHidden(widgetsHidden);
         void saveWidgetsHidden(widgetsHidden);
+        return;
+      }
+      // Alt+S — переключение стелс-режима с клавиатуры (дубль галочки в
+      // настройках). Состояние зеркалится в storage, попап синхронизируется.
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.code === 'KeyS'
+      ) {
+        if (event.repeat) return;
+        const targetEl = event.target as HTMLElement | null;
+        const tag = targetEl?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          targetEl?.isContentEditable
+        ) {
+          return;
+        }
+        event.preventDefault();
+        const next = !getStealthMode();
+        // Оптимистично применяем сразу (идемпотентно с обработчиком
+        // storage.onChanged), иначе двойное нажатие читало бы старое значение.
+        setStealthMode(next);
+        void saveSettings({ stealthMode: next });
         return;
       }
       // Alt+1 / Alt+2 — «Спросить ИИ» и «Спросить скриншотом» без мыши;
