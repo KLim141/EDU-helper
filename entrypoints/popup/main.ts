@@ -50,6 +50,14 @@ function parseHistoryWindowSize(value: string): HistoryWindowSize {
   return 0;
 }
 
+function parseSessionRotation(value: string): number {
+  const num = Number(value);
+  if (num === 0 || num === 10 || num === 15 || num === 25 || num === 30) {
+    return num;
+  }
+  return DEFAULT_SETTINGS.opencodeSessionRotation;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   void initPopup();
 });
@@ -77,6 +85,8 @@ async function initPopup(): Promise<void> {
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
   const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
+  const rotationSelect = getElement<HTMLSelectElement>('opencode-session-rotation');
+  const rotationField = rotationSelect.closest<HTMLElement>('.field')!;
   const historyDisabledHint = getElement<HTMLElement>('history-disabled-hint');
   const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
   const clearHistoryBtn = getElement<HTMLButtonElement>('clear-history-btn');
@@ -134,6 +144,7 @@ async function initPopup(): Promise<void> {
     }
     keepSessionRow.hidden = provider !== 'opencode';
     syncHistoryEnabled();
+    syncRotationVisibility();
   };
 
   // При продолжении сессии окно истории не нужно: история уже в сессии.
@@ -144,7 +155,18 @@ async function initPopup(): Promise<void> {
     historyWindowSelect.disabled = disabled;
     historyDisabledHint.hidden = !disabled;
   };
-  keepSessionCheckbox.addEventListener('change', syncHistoryEnabled);
+
+  // Ротация сессии видна только при включённой галочке и провайдере OpenCode.
+  const syncRotationVisibility = (): void => {
+    const show =
+      providerSelect.value === 'opencode' && keepSessionCheckbox.checked;
+    rotationField.hidden = !show;
+  };
+
+  keepSessionCheckbox.addEventListener('change', () => {
+    syncHistoryEnabled();
+    syncRotationVisibility();
+  });
 
   const syncActivePreset = (): void => {
     const currentUrl = openaiBaseUrlInput.value.trim().replace(/\/+$/, '');
@@ -228,7 +250,11 @@ async function initPopup(): Promise<void> {
 
     includeImagesCheckbox.checked = settings.includeImages;
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
+    rotationSelect.value = String(
+      settings.opencodeSessionRotation ?? DEFAULT_SETTINGS.opencodeSessionRotation,
+    );
     syncHistoryEnabled();
+    syncRotationVisibility();
     historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
     manualContextNotes = settings.contextNotes ?? '';
     contextProfiles = (settings.contextProfiles ?? []).map((p) => ({ ...p }));
@@ -429,6 +455,7 @@ async function initPopup(): Promise<void> {
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
       opencodeKeepSession: keepSessionCheckbox.checked,
+      opencodeSessionRotation: parseSessionRotation(rotationSelect.value),
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
       contextNotes: manualContextNotes.trim(),
       contextProfiles: contextProfiles.map((p) => ({ ...p })),

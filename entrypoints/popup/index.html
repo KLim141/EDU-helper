@@ -317,6 +317,16 @@
               контекст (.md) не обрабатывается заново под каждый вопрос.
               Без галочки сессия удаляется после каждого запроса.
             </p>
+            <div class="field">
+              <label for="opencode-session-rotation">Ротация сессии</label>
+              <select id="opencode-session-rotation" name="opencodeSessionRotation">
+                <option value="10">Новая сессия после 10 вопросов</option>
+                <option value="15">После 15 вопросов</option>
+                <option value="25">После 25 вопросов</option>
+                <option value="30">После 30 вопросов</option>
+                <option value="0">Не сбрасывать</option>
+              </select>
+            </div>
           </div>
 
           <div class="field">

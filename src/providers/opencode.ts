@@ -174,9 +174,6 @@ function extractAssistantAnswer(items: SessionMessageItem[]): {
 // background-воркера. Вместе с id хранятся отпечаток контекста и счётчик
 // вопросов для ротации.
 const LIVE_SESSION_KEY = 'opencodeLiveSession';
-// После стольких вопросов в сессии создаём новую: контекст не должен расти
-// бесконечно (вопросы + base64-скриншоты).
-const MAX_SESSION_QUESTIONS = 12;
 
 interface LiveSessionRecord {
   id: string;
@@ -381,8 +378,15 @@ async function askOpenCodeWithImages(
 
   // Переиспользуем только если отпечаток контекста совпадает и есть запас по
   // ротации; иначе удаляем старую сессию и создаём новую.
+  // Ротация: после N вопросов (настройка, 0 — не сбрасывать) создаём новую
+  // сессию, чтобы контекст не рос бесконечно.
+  const maxQuestions = settings.opencodeSessionRotation;
   let sessionId: string | undefined = live?.id;
-  if (sessionId && live && (live.fp !== fp || live.count >= MAX_SESSION_QUESTIONS)) {
+  if (
+    sessionId &&
+    live &&
+    (live.fp !== fp || (maxQuestions > 0 && live.count >= maxQuestions))
+  ) {
     await deleteSession(sessionId);
     sessionId = undefined;
   }
