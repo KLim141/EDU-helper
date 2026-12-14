@@ -23,6 +23,21 @@ import {
 
 const LARGE_CONTEXT_BYTES = 25 * 1024;
 
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries
+    .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`)
+    .join(',')}}`;
+}
+
 function getElement<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) {
@@ -683,7 +698,7 @@ async function initPopup(): Promise<void> {
         opencodeModelInput.value.trim() || DEFAULT_SETTINGS.opencodeModel,
       opencodeLocation:
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
-      includeImages: includeImagesCheckbox.checked,
+      includeImages: fallbackIncludeImages,
       providerIncludeImages: nextProviderIncludeImages,
       autoAsk: autoAskCheckbox.checked,
       widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
@@ -715,7 +730,7 @@ async function initPopup(): Promise<void> {
     }
 
     const updated = collectSettingsFromForm();
-    const serialized = JSON.stringify(updated);
+    const serialized = stableStringify(updated);
     if (serialized === lastSelfSavedJson) {
       if (toastMessage) {
         showToast(toastMessage, 'success');
@@ -725,7 +740,8 @@ async function initPopup(): Promise<void> {
 
     lastSelfSavedJson = serialized;
     void saveSettings(updated)
-      .then(() => {
+      .then((saved) => {
+        lastSelfSavedJson = stableStringify(saved);
         if (toastMessage) {
           showToast(toastMessage, 'success');
         }
@@ -814,9 +830,9 @@ async function initPopup(): Promise<void> {
 
     try {
       const updated = collectSettingsFromForm();
-      lastSelfSavedJson = JSON.stringify(updated);
+      lastSelfSavedJson = stableStringify(updated);
       const saved = await saveSettings(updated);
-      lastSelfSavedJson = JSON.stringify(saved);
+      lastSelfSavedJson = stableStringify(saved);
       applySettingsToForm(saved);
       showToast('Сохранено!', 'success');
     } catch (error) {
@@ -828,18 +844,18 @@ async function initPopup(): Promise<void> {
     }
   });
 
-  // Профиль мог быть сохранён из окна загрузки — обновляем форму.
+  // Профиль мог быть сохранён из окна загрузки или через Alt+S — обновляем форму.
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local' || !changes[SETTINGS_STORAGE_KEY]) {
       return;
     }
     const nextVal = changes[SETTINGS_STORAGE_KEY].newValue;
-    if (nextVal && JSON.stringify(nextVal) === lastSelfSavedJson) {
+    if (nextVal && stableStringify(nextVal) === lastSelfSavedJson) {
       return;
     }
     void loadSettings()
       .then((settings) => {
-        lastSelfSavedJson = JSON.stringify(settings);
+        lastSelfSavedJson = stableStringify(settings);
         applySettingsToForm(settings);
       })
       .catch(() => undefined);
@@ -848,7 +864,7 @@ async function initPopup(): Promise<void> {
   try {
     const settings = await loadSettings();
     applySettingsToForm(settings);
-    lastSelfSavedJson = JSON.stringify(collectSettingsFromForm());
+    lastSelfSavedJson = stableStringify(collectSettingsFromForm());
   } catch (error) {
     console.error('[EDU-helper] Failed to load settings:', error);
     applySettingsToForm(DEFAULT_SETTINGS);

@@ -990,6 +990,19 @@ const AUTO_ASK_SETTLE_MS = 60;
 const AUTO_ASK_POLL_MS = 50;
 const AUTO_ASK_MAX_WAIT_MS = 3000;
 
+function isProviderConfigured(settings: ExtensionSettings): boolean {
+  switch (settings.provider) {
+    case 'gemini':
+      return settings.geminiApiKey.trim().length > 0;
+    case 'claude':
+      return settings.claudeApiKey.trim().length > 0;
+    case 'opencode':
+      return settings.opencodeBaseUrl.trim().length > 0;
+    case 'openai-compat':
+      return settings.openaiBaseUrl.trim().length > 0;
+  }
+}
+
 function isQuestionDomComplete(queEl: HTMLElement): boolean {
   if (document.readyState !== 'loading') return true;
   if (queEl.nextElementSibling !== null) return true;
@@ -1856,6 +1869,9 @@ function mountWidgetHost(
         lastSuccess.model,
         lastSuccess.modeTag,
       );
+      if (stealthMode && queEl.isConnected) {
+        applyStealthDot(queEl, lastSuccess.answer);
+      }
     } else {
       resultContainer.replaceChildren();
       resultContainer.hidden = true;
@@ -1892,6 +1908,25 @@ function mountWidgetHost(
       if (activeRequestId !== requestId) return;
       cachedSettings = settings;
       updateToolbarMeta(settings);
+
+      if (isScreenshot && !getEffectiveIncludeImages(settings)) {
+        stopTracePoll();
+        if (lastSuccess) {
+          renderSuccessState(
+            lastSuccess.answer,
+            lastSuccess.provider,
+            lastSuccess.model,
+            lastSuccess.modeTag,
+          );
+          if (stealthMode && queEl.isConnected) {
+            applyStealthDot(queEl, lastSuccess.answer);
+          }
+        } else {
+          resultContainer.replaceChildren();
+          resultContainer.hidden = true;
+        }
+        return;
+      }
 
       const question = await parseQuestionElement(
         queEl,
@@ -2184,6 +2219,10 @@ function mountWidgetHost(
       queEl,
       run: async () => {
         if (!autoAskEnabled || isLoading || lastSuccess || !queEl.isConnected) {
+          return;
+        }
+        const settings = await ensureSettingsLoaded();
+        if (!autoAskEnabled || !isProviderConfigured(settings)) {
           return;
         }
         await runAsk();
