@@ -496,7 +496,10 @@ async function askOpenCodeWithImages(
     const freshItems = (items: SessionMessageItem[]): SessionMessageItem[] =>
       items.filter((item, idx) => {
         const msgId = item.id ?? item.info?.id;
-        return idx >= baseCount && (!msgId || !seenIds.has(msgId));
+        if (msgId && seenIds.size > 0) {
+          return !seenIds.has(msgId);
+        }
+        return idx >= baseCount;
       });
 
     await readBaseline();
