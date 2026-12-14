@@ -167,7 +167,9 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
     void resetTrace(settings.provider);
 
     const isFollowUp = Array.isArray(followUpHistory) && followUpHistory.length > 0;
-    const windowSize = settings.historyWindowSize ?? 0;
+    const usesServerSession =
+      settings.provider === 'opencode' && settings.opencodeKeepSession;
+    const windowSize = usesServerSession ? 0 : (settings.historyWindowSize ?? 0);
 
     let activeHistory: ChatTurn[] = [];
     if (isFollowUp) {

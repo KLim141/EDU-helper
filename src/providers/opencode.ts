@@ -134,7 +134,7 @@ interface SessionMessagePart {
 interface SessionMessageItem {
   id?: string;
   type?: string;
-  info?: { role?: string };
+  info?: { id?: string; role?: string };
   content?: SessionMessagePart[];
   parts?: SessionMessagePart[];
 }
@@ -433,6 +433,7 @@ async function askOpenCodeWithImages(
     );
   }
 
+  let promptSent = false;
   try {
     const setModel = async (id: string): Promise<void> => {
       if (!modelRef) {
@@ -480,18 +481,23 @@ async function askOpenCodeWithImages(
         const pre = await readMessages(sessionId!, signal);
         baseCount = pre.length;
         for (const item of pre) {
-          if (item.id) {
-            seenIds.add(item.id);
+          const msgId = item.id ?? item.info?.id;
+          if (msgId) {
+            seenIds.add(msgId);
           }
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof RequestCancelledError || signal?.aborted) {
+          throw err;
+        }
         baseCount = 0;
       }
     };
     const freshItems = (items: SessionMessageItem[]): SessionMessageItem[] =>
-      items.filter(
-        (item, idx) => idx >= baseCount && (!item.id || !seenIds.has(item.id)),
-      );
+      items.filter((item, idx) => {
+        const msgId = item.id ?? item.info?.id;
+        return idx >= baseCount && (!msgId || !seenIds.has(msgId));
+      });
 
     await readBaseline();
 
@@ -499,6 +505,7 @@ async function askOpenCodeWithImages(
     // пересоздаём сессию и пересылаем полный промпт.
     try {
       await setModel(sessionId);
+      promptSent = true;
       await sendPrompt(sessionId, prompt);
     } catch (err) {
       if (
@@ -506,12 +513,14 @@ async function askOpenCodeWithImages(
         err instanceof HttpError &&
         (err.status === 404 || err.status === 410)
       ) {
+        promptSent = false;
         sessionId = await createSession();
         reused = false;
         prompt = buildPrompt(promptText, settings, history);
         count = 1;
         await readBaseline();
         await setModel(sessionId);
+        promptSent = true;
         await sendPrompt(sessionId, prompt);
       } else {
         throw err;
@@ -619,14 +628,14 @@ async function askOpenCodeWithImages(
     }
   } catch (err) {
     if (keepSession) {
-      // Отмена: удаляем сессию (OpenCode остановит генерацию) и сбрасываем
-      // id, иначе следующий вопрос встанет в мёртвую сессию.
-      if (err instanceof RequestCancelledError || signal?.aborted) {
+      // Отмена или сбой/таймаут уже после отправки промпта: удаляем сессию
+      // (OpenCode остановит генерацию) и сбрасываем id, иначе следующий вопрос
+      // попадёт в подвисшую или догенерирующую сессию.
+      if (err instanceof RequestCancelledError || signal?.aborted || promptSent) {
         await deleteSession(sessionId);
         await setLiveSession(undefined);
       } else if (!reused) {
-        // Ошибка/таймаут без отмены: только что созданная сессия осталась
-        // бы сиротой на сервере — удаляем её.
+        // Ошибка до отправки промпта на новой сессии: удаляем сироту.
         await deleteSession(sessionId);
       }
     } else {
