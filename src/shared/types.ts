@@ -32,6 +32,9 @@ export interface ExtensionSettings {
   opencodeToken: string;
   opencodeModel: string;
   opencodeLocation: string;
+  // Продолжать живую сессию OpenCode между запросами (не пересоздавать под
+  // каждый вопрос — большой контекст не обрабатывается заново).
+  opencodeKeepSession: boolean;
   // Shared prompt & context settings
   systemPrompt: string;
   contextNotes: string;
@@ -60,6 +63,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   opencodeToken: '',
   opencodeModel: 'llamacpp/qwen4-local',
   opencodeLocation: '',
+  opencodeKeepSession: false,
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   contextNotes: '',
   contextProfiles: [],

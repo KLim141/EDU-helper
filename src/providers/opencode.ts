@@ -131,6 +131,7 @@ interface SessionMessagePart {
 }
 
 interface SessionMessageItem {
+  id?: string;
   type?: string;
   info?: { role?: string };
   content?: SessionMessagePart[];
@@ -167,18 +168,52 @@ function extractAssistantAnswer(items: SessionMessageItem[]): {
   return { answer: answer.trim(), summary: summary.join(' ') };
 }
 
+// Живая сессия OpenCode между запросами (галочка «Продолжать сессию» в
+// popup). Хранится в browser.storage.local, чтобы пережить перезапуск
+// background-воркера.
+const LIVE_SESSION_KEY = 'opencodeLiveSessionId';
+
+async function getLiveSessionId(): Promise<string | undefined> {
+  try {
+    const stored = await browser.storage.local.get(LIVE_SESSION_KEY);
+    const id = stored[LIVE_SESSION_KEY];
+    return typeof id === 'string' && id.trim() ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function setLiveSessionId(id: string | undefined): Promise<void> {
+  try {
+    if (id) {
+      await browser.storage.local.set({ [LIVE_SESSION_KEY]: id });
+    } else {
+      await browser.storage.local.remove(LIVE_SESSION_KEY);
+    }
+  } catch {
+    // сохранение сессии не должно ломать запрос
+  }
+}
+
 // Сессионный путь: generate/text не принимает картинки, поэтому скриншоты
-// уходят через временную сессию с data-URL вложением. Сессия создаётся с
-// запретом всех инструментов (иначе агент из agent-work с AGENTS.md/скиллами
-// может уйти в tool-цикл или встать на запросе разрешения, который некому
+// уходят через сессию с data-URL вложением. Сессия создаётся с запретом
+// всех инструментов (иначе агент из agent-work с AGENTS.md/скиллами может
+// уйти в tool-цикл или встать на запросе разрешения, который некому
 // подтвердить). Ожидание — гонка между /wait и опросом сообщений.
+// При галочке «Продолжать сессию» сессия не удаляется после запроса и
+// переиспользуется: большой контекст не обрабатывается заново под каждый
+// вопрос.
 async function askOpenCodeWithImages(
   baseUrl: string,
-  prompt: string,
+  promptText: string,
+  settings: ExtensionSettings,
+  history: ChatTurn[],
   images: { mimeType: string; base64: string }[],
   modelRef: { id: string; providerID: string } | null,
   location: string,
   headers: Record<string, string>,
+  keepSession: boolean,
+  liveSessionId: string | undefined,
   signal?: AbortSignal,
 ): Promise<string> {
   const jsonFetch = async (
@@ -215,64 +250,77 @@ async function askOpenCodeWithImages(
     }
   };
 
-  // 1. Временная сессия. Схема сервера строгая, поэтому пробуем от полной
-  // формы к простой: location + model + deny-all → без permissions → пустое
-  // тело с location в query (как у generate/text).
+  // 1. Сессия: живая (переиспользование) или новая временная. Схема сервера
+  // строгая, поэтому пробуем от полной формы к простой: location + model +
+  // deny-all → без permissions → пустое тело с location в query (как у
+  // generate/text).
   const dir = location.trim();
-  const full: Record<string, unknown> = { title: 'EDU-helper' };
-  if (dir) {
-    full.location = { directory: dir };
-  }
-  if (modelRef) {
-    full.model = modelRef;
-  }
-  const attempts: { url: string; body: Record<string, unknown> }[] = [
-    {
-      url: `${baseUrl}/api/session`,
-      body: { ...full, permissions: [{ action: '*', resource: '*', effect: 'deny' }] },
-    },
-    { url: `${baseUrl}/api/session`, body: full },
-    { url: withLocation(`${baseUrl}/api/session`, dir), body: {} },
-  ];
-  let sessionId: string | undefined;
-  let lastError: unknown;
-  for (const attempt of attempts) {
-    try {
-      const created = (await readJson(
-        await jsonFetch(
-          attempt.url,
-          { method: 'POST', headers, body: JSON.stringify(attempt.body) },
-          30_000,
-        ),
-      )) as { data?: { id?: string } };
-      sessionId = created.data?.id;
-      if (sessionId) {
-        break;
-      }
-    } catch (err) {
-      lastError = err;
-      if (err instanceof RequestCancelledError || signal?.aborted) {
+  const createSession = async (): Promise<string> => {
+    const full: Record<string, unknown> = { title: 'EDU-helper' };
+    if (dir) {
+      full.location = { directory: dir };
+    }
+    if (modelRef) {
+      full.model = modelRef;
+    }
+    const attempts: { url: string; body: Record<string, unknown> }[] = [
+      {
+        url: `${baseUrl}/api/session`,
+        body: { ...full, permissions: [{ action: '*', resource: '*', effect: 'deny' }] },
+      },
+      { url: `${baseUrl}/api/session`, body: full },
+      { url: withLocation(`${baseUrl}/api/session`, dir), body: {} },
+    ];
+    let lastError: unknown;
+    for (const attempt of attempts) {
+      try {
+        const created = (await readJson(
+          await jsonFetch(
+            attempt.url,
+            { method: 'POST', headers, body: JSON.stringify(attempt.body) },
+            30_000,
+          ),
+        )) as { data?: { id?: string } };
+        const id = created.data?.id;
+        if (id) {
+          return id;
+        }
+      } catch (err) {
+        lastError = err;
+        if (err instanceof RequestCancelledError || signal?.aborted) {
+          throw err;
+        }
+        // Следующий вариант тела пробует только «сервер не принял форму»
+        // (400/422). Сетевая ошибка или таймаут не заставляют крутить все три
+        // попытки подряд — сразу поднимаем наружу.
+        if (err instanceof HttpError && (err.status === 400 || err.status === 422)) {
+          continue;
+        }
         throw err;
       }
-      // Следующий вариант тела пробует только «сервер не принял форму»
-      // (400/422). Сетевая ошибка или таймаут не заставляют крутить все три
-      // попытки подряд — сразу поднимаем наружу.
-      if (err instanceof HttpError && (err.status === 400 || err.status === 422)) {
-        continue;
-      }
-      throw err;
     }
-  }
-  if (!sessionId) {
     throw lastError instanceof Error
       ? lastError
       : new Error('OpenCode не вернул идентификатор сессии.');
-  }
+  };
 
-  void traceProvider(
-    'opencode',
-    `session ${sessionId} model=${modelRef ? `${modelRef.providerID}/${modelRef.id}` : 'default'} images=${images.length}`,
-  );
+  let reused = Boolean(liveSessionId);
+  let sessionId = liveSessionId;
+  if (!sessionId) {
+    sessionId = await createSession();
+    void traceProvider(
+      'opencode',
+      `session ${sessionId} model=${modelRef ? `${modelRef.providerID}/${modelRef.id}` : 'default'} images=${images.length}`,
+    );
+  } else {
+    void traceProvider(
+      'opencode',
+      `reuse session ${sessionId} images=${images.length}`,
+    );
+  }
+  // Новая сессия получает полный промпт (система + история + вопрос),
+  // у переиспользованной контекст уже есть — шлём только вопрос.
+  let prompt = reused ? promptText : buildPrompt(promptText, settings, history);
 
   const messagesUrl = `${baseUrl}/api/session/${sessionId}/message`;
   const readMessages = async (sig?: AbortSignal): Promise<SessionMessageItem[]> => {
@@ -294,24 +342,68 @@ async function askOpenCodeWithImages(
       );
     }
 
-    // 3. Промпт с картинками (data-URL как uri вложения).
-    await readJson(
-      await jsonFetch(
-        `${baseUrl}/api/session/${sessionId}/prompt`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            text: prompt,
-            files: images.map((img, i) => ({
-              uri: `data:${img.mimeType};base64,${img.base64}`,
-              name: `screenshot-${i + 1}.${img.mimeType.split('/')[1] || 'png'}`,
-            })),
-          }),
-        },
-        60_000,
-      ),
-    );
+    // 3. Промпт с картинками (data-URL как uri вложения). Если переиспользуемая
+    // сессия к этому моменту пропала с сервера (404/410), создаём новую и
+    // пересылаем полный промпт.
+    const sendPrompt = async (id: string, text: string): Promise<void> => {
+      await readJson(
+        await jsonFetch(
+          `${baseUrl}/api/session/${id}/prompt`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              text,
+              files: images.map((img, i) => ({
+                uri: `data:${img.mimeType};base64,${img.base64}`,
+                name: `screenshot-${i + 1}.${img.mimeType.split('/')[1] || 'png'}`,
+              })),
+            }),
+          },
+          60_000,
+        ),
+      );
+    };
+    // Базовая точка до нового промпта: на переиспользованной сессии /wait
+    // может вернуться сразу (сессия уже idle), и извлечение иначе возьмёт
+    // старый последний ответ ассистента. Отбрасываем сообщения, которые были
+    // в сессии до промпта (по id, с фолбэком на позицию).
+    let baseCount = 0;
+    const seenIds = new Set<string>();
+    try {
+      const pre = await readMessages(signal);
+      baseCount = pre.length;
+      for (const item of pre) {
+        if (item.id) {
+          seenIds.add(item.id);
+        }
+      }
+    } catch {
+      baseCount = 0;
+    }
+    const freshItems = (items: SessionMessageItem[]): SessionMessageItem[] =>
+      seenIds.size > 0
+        ? items.filter((item) => !item.id || !seenIds.has(item.id))
+        : items.slice(baseCount);
+
+    try {
+      await sendPrompt(sessionId, prompt);
+    } catch (err) {
+      if (
+        reused &&
+        err instanceof HttpError &&
+        (err.status === 404 || err.status === 410)
+      ) {
+        reused = false;
+        void setLiveSessionId(undefined);
+        sessionId = await createSession();
+        prompt = buildPrompt(promptText, settings, history);
+        baseCount = 0;
+        await sendPrompt(sessionId, prompt);
+      } else {
+        throw err;
+      }
+    }
     void traceProvider('opencode', 'prompt sent, waiting for answer');
 
     // 4. Ждём ответ: /wait и опрос сообщений идут параллельно, побеждает
@@ -345,7 +437,7 @@ async function askOpenCodeWithImages(
         } finally {
           handle.cleanup();
         }
-        const { answer, summary } = extractAssistantAnswer(await readMessages(stop.signal));
+        const { answer, summary } = extractAssistantAnswer(freshItems(await readMessages(stop.signal)));
         lastSummary = summary;
         return answer || null;
       })();
@@ -360,7 +452,7 @@ async function askOpenCodeWithImages(
             return null;
           }
           try {
-            const { answer, summary } = extractAssistantAnswer(await readMessages(stop.signal));
+            const { answer, summary } = extractAssistantAnswer(freshItems(await readMessages(stop.signal)));
             lastSummary = summary;
             if (answer && answer === prev) {
               stable += 1;
@@ -400,16 +492,22 @@ async function askOpenCodeWithImages(
       signal?.removeEventListener('abort', onOuterAbort);
     }
   } finally {
-    // 5. Убираем временную сессию (если она ещё работает — OpenCode остановит).
-    // Короткий таймаут: если сервер подвис, очистка не блокирует возврат ответа.
-    try {
-      await fetch(`${baseUrl}/api/session/${sessionId}`, {
-        method: 'DELETE',
-        headers,
-        signal: AbortSignal.timeout(5_000),
-      });
-    } catch {
-      // очистка не должна ломать ответ
+    if (keepSession) {
+      // 5a. Оставляем сессию жить для следующего запроса.
+      void setLiveSessionId(sessionId);
+    } else {
+      // 5b. Убираем временную сессию (если она ещё работает — OpenCode
+      // остановит). Короткий таймаут: если сервер подвис, очистка не
+      // блокирует возврат ответа.
+      try {
+        await fetch(`${baseUrl}/api/session/${sessionId}`, {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(5_000),
+        });
+      } catch {
+        // очистка не должна ломать ответ
+      }
     }
   }
 }
@@ -435,23 +533,48 @@ export async function askOpenCode(
   };
 
   const modelRef = parseModelRef(settings.opencodeModel);
-  const prompt = buildPrompt(promptText, settings, history);
   const images = settings.includeImages
     ? question.images.filter((img) => Boolean(img.base64))
     : [];
 
+  const keep = settings.opencodeKeepSession;
+  let liveSessionId: string | undefined;
+  if (keep) {
+    liveSessionId = await getLiveSessionId();
+  } else {
+    // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой.
+    const stale = await getLiveSessionId();
+    if (stale) {
+      void setLiveSessionId(undefined);
+      try {
+        await fetch(`${base}/api/session/${stale}`, {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(5_000),
+        });
+      } catch {
+        // очистка не должна ломать запрос
+      }
+    }
+  }
+
   let answer: string;
-  if (images.length > 0) {
+  if (images.length > 0 || keep) {
     answer = await askOpenCodeWithImages(
       base,
-      prompt,
+      promptText,
+      settings,
+      history,
       images,
       modelRef,
       settings.opencodeLocation,
       headers,
+      keep,
+      liveSessionId,
       signal,
     );
   } else {
+    const prompt = buildPrompt(promptText, settings, history);
     const endpoint = withLocation(
       `${base}${GENERATE_PATH}`,
       settings.opencodeLocation,

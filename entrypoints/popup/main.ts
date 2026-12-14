@@ -75,6 +75,8 @@ async function initPopup(): Promise<void> {
   const opencodeLocationInput = getElement<HTMLInputElement>('opencode-location');
 
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
+  const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
+  const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
   const historyWindowSelect = getElement<HTMLSelectElement>('history-window-size');
   const clearHistoryBtn = getElement<HTMLButtonElement>('clear-history-btn');
   const contextProfileSelect = getElement<HTMLSelectElement>('context-profile-select');
@@ -129,6 +131,7 @@ async function initPopup(): Promise<void> {
     for (const section of providerSections) {
       section.hidden = section.dataset.provider !== provider;
     }
+    keepSessionRow.hidden = provider !== 'opencode';
   };
 
   const syncActivePreset = (): void => {
@@ -212,6 +215,7 @@ async function initPopup(): Promise<void> {
     opencodeLocationInput.value = settings.opencodeLocation;
 
     includeImagesCheckbox.checked = settings.includeImages;
+    keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
     historyWindowSelect.value = String(settings.historyWindowSize ?? 0);
     manualContextNotes = settings.contextNotes ?? '';
     contextProfiles = (settings.contextProfiles ?? []).map((p) => ({ ...p }));
@@ -411,6 +415,7 @@ async function initPopup(): Promise<void> {
       opencodeLocation:
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
+      opencodeKeepSession: keepSessionCheckbox.checked,
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),
       contextNotes: manualContextNotes.trim(),
       contextProfiles: contextProfiles.map((p) => ({ ...p })),
