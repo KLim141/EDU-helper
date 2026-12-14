@@ -10,6 +10,7 @@ import {
   type ContextProfile,
   type ExtensionSettings,
   type HistoryWindowSize,
+  type OpenAiReasoningEffort,
   type ProviderId,
   type TestConnectionMessage,
   type TestConnectionResponse,
@@ -44,6 +45,18 @@ function isThinkingLevel(value: string): value is ThinkingLevel {
   );
 }
 
+function isOpenAiReasoningEffort(value: string): value is OpenAiReasoningEffort {
+  return (
+    value === '' ||
+    value === 'none' ||
+    value === 'minimal' ||
+    value === 'low' ||
+    value === 'medium' ||
+    value === 'high' ||
+    value === 'xhigh'
+  );
+}
+
 function parseHistoryWindowSize(value: string): HistoryWindowSize {
   const num = Number(value);
   if (num === 5 || num === 10) return num;
@@ -73,6 +86,9 @@ async function initPopup(): Promise<void> {
   const openaiBaseUrlInput = getElement<HTMLInputElement>('openai-base-url');
   const openaiApiKeyInput = getElement<HTMLInputElement>('openai-api-key');
   const openaiModelInput = getElement<HTMLInputElement>('openai-model');
+  const openaiReasoningEffortSelect = getElement<HTMLSelectElement>(
+    'openai-reasoning-effort',
+  );
 
   const claudeApiKeyInput = getElement<HTMLInputElement>('claude-api-key');
   const claudeModelInput = getElement<HTMLInputElement>('claude-model');
@@ -239,6 +255,7 @@ async function initPopup(): Promise<void> {
     openaiBaseUrlInput.value = settings.openaiBaseUrl;
     openaiApiKeyInput.value = settings.openaiApiKey;
     openaiModelInput.value = settings.openaiModel;
+    openaiReasoningEffortSelect.value = settings.openaiReasoningEffort ?? '';
 
     claudeApiKeyInput.value = settings.claudeApiKey;
     claudeModelInput.value = settings.claudeModel;
@@ -436,6 +453,12 @@ async function initPopup(): Promise<void> {
       ? geminiThinkingSelect.value
       : DEFAULT_SETTINGS.geminiThinkingLevel;
 
+    const openaiReasoningEffort: OpenAiReasoningEffort = isOpenAiReasoningEffort(
+      openaiReasoningEffortSelect.value,
+    )
+      ? openaiReasoningEffortSelect.value
+      : DEFAULT_SETTINGS.openaiReasoningEffort;
+
     return {
       provider,
       geminiApiKey: geminiApiKeyInput.value.trim(),
@@ -444,6 +467,7 @@ async function initPopup(): Promise<void> {
       openaiBaseUrl: openaiBaseUrlInput.value.trim() || DEFAULT_SETTINGS.openaiBaseUrl,
       openaiApiKey: openaiApiKeyInput.value.trim(),
       openaiModel: openaiModelInput.value.trim() || DEFAULT_SETTINGS.openaiModel,
+      openaiReasoningEffort,
       claudeApiKey: claudeApiKeyInput.value.trim(),
       claudeModel: claudeModelInput.value.trim() || DEFAULT_SETTINGS.claudeModel,
       opencodeBaseUrl:
