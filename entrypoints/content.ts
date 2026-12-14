@@ -1,11 +1,15 @@
 import { findQuestionElements } from '../src/moodle/parser';
 import {
-  applyWidgetsVisibility,
+  detachGlobalListeners,
   isQuestionMounted,
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
+  setStealthMode,
+  setWidgetsHidden,
+  triggerWidgetAsk,
 } from '../src/moodle/widget';
 import {
+  loadSettings,
   loadWidgetsHidden,
   saveWidgetsHidden,
   SETTINGS_STORAGE_KEY,
@@ -19,9 +23,6 @@ function mountAllQuestions(root: ParentNode = document, hidden = false): void {
   for (const queEl of questions) {
     if (isQuestionMounted(queEl)) continue;
     mountQuestionWidget(queEl, hidden);
-  }
-  if (hidden) {
-    applyWidgetsVisibility(true);
   }
 }
 
@@ -46,10 +47,22 @@ export default defineContentScript({
   main(ctx) {
     let widgetsHidden = false;
 
-    void loadWidgetsHidden().then((hidden) => {
-      widgetsHidden = hidden;
-      applyWidgetsVisibility(widgetsHidden);
-    });
+    void loadWidgetsHidden()
+      .then((hidden) => {
+        widgetsHidden = hidden;
+        setWidgetsHidden(hidden);
+      })
+      .catch(() => {
+        // storage недоступен — остаёмся видимыми
+      });
+
+    void loadSettings()
+      .then((settings) => {
+        setStealthMode(Boolean(settings.stealthMode));
+      })
+      .catch(() => {
+        // storage недоступен — остаёмся в обычном режиме
+      });
 
     mountAllQuestions(document, widgetsHidden);
 
@@ -98,8 +111,23 @@ export default defineContentScript({
       ) {
         event.preventDefault();
         widgetsHidden = !widgetsHidden;
-        applyWidgetsVisibility(widgetsHidden);
+        setWidgetsHidden(widgetsHidden);
         void saveWidgetsHidden(widgetsHidden);
+        return;
+      }
+      // Alt+1 / Alt+2 — «Спросить ИИ» и «Спросить скриншотом» без мыши;
+      // работают и при скрытых виджетах (Alt+E) и в стелс-режиме.
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        (event.code === 'Digit1' || event.code === 'Digit2')
+      ) {
+        const tag = (event.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        event.preventDefault();
+        triggerWidgetAsk(event.code === 'Digit1' ? 'ask' : 'screenshot');
       }
     };
 
@@ -111,10 +139,14 @@ export default defineContentScript({
       const hiddenChange = changes[WIDGETS_HIDDEN_STORAGE_KEY];
       if (hiddenChange) {
         widgetsHidden = Boolean(hiddenChange.newValue);
-        applyWidgetsVisibility(widgetsHidden);
+        setWidgetsHidden(widgetsHidden);
       }
       if (changes[SETTINGS_STORAGE_KEY]) {
         refreshWidgetsToolbarMeta();
+        const next = changes[SETTINGS_STORAGE_KEY].newValue as
+          | { stealthMode?: boolean }
+          | undefined;
+        setStealthMode(Boolean(next?.stealthMode));
       }
     };
 
@@ -125,6 +157,7 @@ export default defineContentScript({
       observer.disconnect();
       document.removeEventListener('DOMContentLoaded', onDomReady);
       window.removeEventListener('keydown', onKeyDown);
+      detachGlobalListeners();
       browser.storage.onChanged.removeListener(onStorageChanged);
       if (debounceTimer !== undefined) {
         window.clearTimeout(debounceTimer);

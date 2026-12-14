@@ -960,9 +960,143 @@ const SESSION_CACHE_PREFIX = 'edu_helper_ans_v1:';
 const SESSION_CACHE_MAX_ENTRIES = 60;
 
 const mountedQuestions = new WeakSet<HTMLElement>();
-const hostEntries: HostEntry[] = [];
+let hostEntries: HostEntry[] = [];
 let cachedSettings: ExtensionSettings | null = null;
 let settingsLoadPromise: Promise<ExtensionSettings> | null = null;
+
+// Стелс-режим: виджеты не вставляются в DOM, но триггеры Alt+1/Alt+2 живут.
+let stealthMode = false;
+// Флаг Alt+E живёт здесь, чтобы setStealthMode не «раскрывал» скрытые виджеты.
+let widgetsHidden = false;
+// Последняя позиция мыши — чтобы Alt+1/2 били по тому вопросу, который
+// сейчас перед глазами, а не по первому в документе.
+let lastPointer: { x: number; y: number } | null = null;
+const onPointerMove = (event: MouseEvent): void => {
+  lastPointer = { x: event.clientX, y: event.clientY };
+};
+// При прокрутке клиентские координаты устаревают — сбрасываем, чтобы
+// Alt+1/2 не били по старому месту.
+const onScroll = (): void => {
+  lastPointer = null;
+};
+document.addEventListener('mousemove', onPointerMove, { passive: true });
+window.addEventListener('scroll', onScroll, { passive: true });
+
+/** Снять слушатели при инвалидации контент-скрипта. */
+export function detachGlobalListeners(): void {
+  document.removeEventListener('mousemove', onPointerMove);
+  window.removeEventListener('scroll', onScroll);
+}
+
+export function setWidgetsHidden(value: boolean): void {
+  widgetsHidden = value;
+  applyWidgetsVisibility();
+}
+
+export function setStealthMode(value: boolean): void {
+  stealthMode = value;
+  if (!value) clearStealthDots();
+  applyWidgetsVisibility();
+}
+
+interface WidgetTrigger {
+  queEl: HTMLElement;
+  ask: () => void;
+  screenshot: () => void;
+}
+let widgetTriggers: WidgetTrigger[] = [];
+
+/** Alt+1 / Alt+2: запуск «Спросить ИИ» / «Спросить скриншотом» для активного вопроса. */
+export function triggerWidgetAsk(mode: 'ask' | 'screenshot'): void {
+  // Чистим отсоединённые вопросы, чтобы не бить по detached-элементам.
+  widgetTriggers = widgetTriggers.filter((t) => t.queEl.isConnected);
+  if (widgetTriggers.length === 0) return;
+
+  let target: WidgetTrigger | undefined;
+  if (lastPointer) {
+    target = widgetTriggers.find((t) => {
+      const r = t.queEl.getBoundingClientRect();
+      return (
+        lastPointer!.x >= r.left &&
+        lastPointer!.x <= r.right &&
+        lastPointer!.y >= r.top &&
+        lastPointer!.y <= r.bottom
+      );
+    });
+  }
+  if (!target) {
+    // Фолбэк: вопрос, ближайший к центру вьюпорта.
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    let best = Number.POSITIVE_INFINITY;
+    for (const t of widgetTriggers) {
+      const r = t.queEl.getBoundingClientRect();
+      const dx = (r.left + r.right) / 2 - cx;
+      const dy = (r.top + r.bottom) / 2 - cy;
+      const dist = dx * dx + dy * dy;
+      if (dist < best) {
+        best = dist;
+        target = t;
+      }
+    }
+  }
+  if (!target) return;
+
+  if (mode === 'screenshot') target.screenshot();
+  else target.ask();
+}
+
+function clearStealthDots(): void {
+  document.querySelectorAll('[data-eh-dot]').forEach((el) => el.remove());
+}
+
+/**
+ * Стелс-режим: отметить верный вариант точкой прямо в DOM вопроса.
+ * Старые точки сначала снимаются, иначе при повторном вопросе их было бы
+ * несколько у разных вариантов.
+ */
+export function applyStealthDot(queEl: HTMLElement, answer: string): void {
+  clearStealthDotsIn(queEl);
+  const answerEl = queEl.querySelector('.answer');
+  if (!answerEl) return;
+  const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const ans = norm(answer);
+  if (!ans) return;
+
+  const rows = Array.from(
+    answerEl.querySelectorAll(':scope > .r0, :scope > .r1, .r0, .r1'),
+  );
+  for (const row of rows) {
+    const label =
+      row.querySelector('[data-region="answer-label"]') ??
+      row.querySelector('label') ??
+      row;
+    const text = norm(label.textContent ?? '');
+    if (!text) continue;
+    const probe = text.length > 120 ? text.slice(0, 120) : text;
+    // Границы слова, чтобы «верно» не матчило «неверно».
+    const boundary = new RegExp(
+      `(^|[^a-zа-яё0-9])${escapeRegExp(probe)}($|[^a-zа-яё0-9])`,
+    );
+    const matched =
+      boundary.test(ans) || (ans.length >= 3 && text.startsWith(ans));
+    if (matched) {
+      // Точка как обычная точка конца предложения: без жирного и без отступа.
+      const dot = document.createElement('span');
+      dot.setAttribute('data-eh-dot', '1');
+      dot.textContent = '.';
+      label.appendChild(dot);
+    }
+  }
+}
+
+function clearStealthDotsIn(queEl: HTMLElement): void {
+  queEl.querySelectorAll('[data-eh-dot]').forEach((el) => el.remove());
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function createRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1161,9 +1295,15 @@ export function isQuestionMounted(queEl: HTMLElement): boolean {
  * Shows/hides every mounted widget. When hidden the host is detached from the
  * DOM entirely (no trace left); when shown it is re-inserted at its old spot.
  */
-export function applyWidgetsVisibility(hidden: boolean): void {
+function applyWidgetsVisibility(): void {
+  const hide = widgetsHidden || stealthMode;
+  // Чистим записи вопросов, которые уже удалены из страницы, иначе массив
+  // только растёт на SPA-навигации.
+  hostEntries = hostEntries.filter(
+    (e) => e.parent.isConnected || e.host.parentNode,
+  );
   for (const entry of hostEntries) {
-    if (hidden) {
+    if (hide) {
       if (entry.host.parentNode) entry.host.remove();
     } else if (!entry.host.parentNode && entry.parent.isConnected) {
       const next =
@@ -1238,7 +1378,7 @@ function mountWidgetHost(
   const scope = anchor.scope;
   const cacheKey = buildQuestionCacheKey(queEl, scope, anchorIndex);
 
-  if (!hidden) {
+  if (!hidden && !stealthMode && !widgetsHidden) {
     parent.insertBefore(host, next);
   }
 
@@ -1572,6 +1712,11 @@ function mountWidgetHost(
         response.model,
         modeTag,
       );
+
+      // Стелс-режим: верный вариант отмечается точкой в DOM вопроса.
+      if (stealthMode) {
+        applyStealthDot(queEl, response.answer);
+      }
     } catch (err) {
       if (activeRequestId !== requestId) return;
       const msg = err instanceof Error ? err.message : String(err);
@@ -1787,6 +1932,9 @@ function mountWidgetHost(
       restored.model,
       restored.modeTag,
     );
+    if (stealthMode) {
+      applyStealthDot(queEl, restored.answer);
+    }
   }
 
   askBtn.addEventListener('click', () => {
@@ -1796,6 +1944,20 @@ function mountWidgetHost(
   screenshotAskBtn.addEventListener('click', () => {
     void runAsk({ withScreenshot: true });
   });
+
+  // Триггеры для Alt+1/Alt+2: работают и когда виджет отсоединён (стелс).
+  // На вопрос с несколькими якорями триггер один, иначе было бы N запросов.
+  if (!widgetTriggers.some((t) => t.queEl === queEl)) {
+    widgetTriggers.push({
+      queEl,
+      ask: () => {
+        void runAsk();
+      },
+      screenshot: () => {
+        void runAsk({ withScreenshot: true });
+      },
+    });
+  }
 
   copyBtn.addEventListener('click', async () => {
     try {

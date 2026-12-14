@@ -119,6 +119,7 @@ async function initPopup(): Promise<void> {
   const appearanceSection = getElement<HTMLElement>('appearance-section');
 
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
+  const stealthCheckbox = getElement<HTMLInputElement>('stealth-mode');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
   const keepSessionRow = getElement<HTMLElement>('opencode-keep-session-row');
   const rotationSelect = getElement<HTMLSelectElement>('opencode-session-rotation');
@@ -302,6 +303,7 @@ async function initPopup(): Promise<void> {
     syncLogoPreview();
 
     includeImagesCheckbox.checked = settings.includeImages;
+    stealthCheckbox.checked = settings.stealthMode ?? false;
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
     rotationSelect.value = String(
       settings.opencodeSessionRotation ?? DEFAULT_SETTINGS.opencodeSessionRotation,
@@ -607,6 +609,7 @@ async function initPopup(): Promise<void> {
       widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
       showWidgetLogo: showWidgetLogoCheckbox.checked,
       customLogoDataUrl,
+      stealthMode: stealthCheckbox.checked,
       opencodeKeepSession: keepSessionCheckbox.checked,
       opencodeSessionRotation: parseSessionRotation(rotationSelect.value),
       historyWindowSize: parseHistoryWindowSize(historyWindowSelect.value),

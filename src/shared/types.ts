@@ -61,6 +61,9 @@ export interface ExtensionSettings {
   showWidgetLogo: boolean;
   /** Собственный логотип (data URL загруженного файла); '' — встроенный СТАНКИН. */
   customLogoDataUrl: string;
+  // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2,
+  // верный ответ отмечается точкой у правильного варианта.
+  stealthMode: boolean;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -94,6 +97,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   widgetTheme: 'eos',
   showWidgetLogo: false,
   customLogoDataUrl: '',
+  stealthMode: false,
 };
 
 export interface ExtractedImage {
