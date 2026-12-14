@@ -1182,12 +1182,8 @@ function applyStealthDot(queEl: HTMLElement, rawAnswer: string): void {
     }
   }
 
-  // Автоубирание точки через заданное время (0 — не убирать).
-  const prevTimer = dotRemovalTimers.get(queEl);
-  if (prevTimer !== undefined) {
-    window.clearTimeout(prevTimer);
-    dotRemovalTimers.delete(queEl);
-  }
+  // Автоубирание точки через заданное время (0 — не убирать). Предыдущий
+  // таймер уже снят clearStealthDotsIn в начале функции.
   const duration = cachedSettings?.stealthDotDuration ?? 0;
   if (dotPlaced && duration > 0) {
     dotRemovalTimers.set(
@@ -1380,6 +1376,9 @@ function ensureSettingsLoaded(): Promise<ExtensionSettings> {
         cachedSettings = settings;
         for (const entry of hostEntries) {
           entry.applySettings(settings);
+          // Настройки могли загрузиться уже после включения стелса —
+          // переприменить точки, чтобы подхватить stealthDotDuration.
+          entry.syncStealthDot();
         }
         return settings;
       })

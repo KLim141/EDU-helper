@@ -126,6 +126,7 @@ export default defineContentScript({
         !event.shiftKey &&
         event.code === 'KeyS'
       ) {
+        if (event.repeat) return;
         const targetEl = event.target as HTMLElement | null;
         const tag = targetEl?.tagName;
         if (
