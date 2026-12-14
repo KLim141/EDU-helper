@@ -4,6 +4,7 @@ import {
   isQuestionMounted,
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
+  setAutoAsk,
   setStealthMode,
   setWidgetsHidden,
   triggerWidgetAsk,
@@ -59,6 +60,7 @@ export default defineContentScript({
     void loadSettings()
       .then((settings) => {
         setStealthMode(Boolean(settings.stealthMode));
+        setAutoAsk(Boolean(settings.autoAsk));
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме
@@ -115,14 +117,16 @@ export default defineContentScript({
         void saveWidgetsHidden(widgetsHidden);
         return;
       }
-      // Alt+1 / Alt+2 — «Спросить ИИ» и «Спросить скриншотом» без мыши;
-      // работают и при скрытых виджетах (Alt+E) и в стелс-режиме.
+      // Alt+1 / Alt+2 / Alt+3 — «Спросить ИИ», «Спросить скриншотом» и «Глубже (HIGH)»
+      // без мыши; работают и при скрытых виджетах (Alt+E), и в стелс-режиме.
       if (
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
         !event.shiftKey &&
-        (event.code === 'Digit1' || event.code === 'Digit2')
+        (event.code === 'Digit1' ||
+          event.code === 'Digit2' ||
+          event.code === 'Digit3')
       ) {
         const targetEl = event.target as HTMLElement | null;
         const tag = targetEl?.tagName;
@@ -135,7 +139,13 @@ export default defineContentScript({
           return;
         }
         event.preventDefault();
-        triggerWidgetAsk(event.code === 'Digit1' ? 'ask' : 'screenshot');
+        const mode =
+          event.code === 'Digit1'
+            ? 'ask'
+            : event.code === 'Digit2'
+              ? 'screenshot'
+              : 'deep';
+        triggerWidgetAsk(mode);
       }
     };
 
@@ -152,9 +162,10 @@ export default defineContentScript({
       if (changes[SETTINGS_STORAGE_KEY]) {
         refreshWidgetsToolbarMeta();
         const next = changes[SETTINGS_STORAGE_KEY].newValue as
-          | { stealthMode?: boolean }
+          | { stealthMode?: boolean; autoAsk?: boolean }
           | undefined;
         setStealthMode(Boolean(next?.stealthMode));
+        setAutoAsk(Boolean(next?.autoAsk));
       }
     };
 

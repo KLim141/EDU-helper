@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   DEFAULT_SYSTEM_PROMPT,
+  getEffectiveIncludeImages,
   type ClearHistoryMessage,
   type ContextProfile,
   type ExtensionSettings,
@@ -118,6 +119,7 @@ async function initPopup(): Promise<void> {
   const removeLogoBtn = getElement<HTMLButtonElement>('remove-logo-btn');
   const appearanceSection = getElement<HTMLElement>('appearance-section');
 
+  const autoAskCheckbox = getElement<HTMLInputElement>('auto-ask');
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const stealthCheckbox = getElement<HTMLInputElement>('stealth-mode');
   const keepSessionCheckbox = getElement<HTMLInputElement>('opencode-keep-session');
@@ -142,6 +144,10 @@ async function initPopup(): Promise<void> {
   let activeContextProfileId = '';
   let manualContextNotes = '';
   let customLogoDataUrl = '';
+  let providerIncludeImages: Partial<Record<ProviderId, boolean>> = {};
+  let fallbackIncludeImages = DEFAULT_SETTINGS.includeImages;
+
+  const isFirefox = /\bFirefox\//i.test(navigator.userAgent);
 
   // Режим окна загрузки: popup.html?upload=1. Firefox закрывает popup при
   // потере фокуса, поэтому нативный диалог выбора файла открывается в
@@ -154,6 +160,31 @@ async function initPopup(): Promise<void> {
   const saveBtn = getElement<HTMLButtonElement>('save-btn');
   const testBtn = getElement<HTMLButtonElement>('test-btn');
   const saveToast = getElement<HTMLSpanElement>('save-toast');
+
+  const tabButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.tab-btn[data-tab]'),
+  );
+  const tabPanels = Array.from(
+    document.querySelectorAll<HTMLElement>('.tab-panel[data-tab-panel]'),
+  );
+
+  const setActiveTab = (tabId: 'ai' | 'extension'): void => {
+    for (const btn of tabButtons) {
+      const isActive = btn.dataset.tab === tabId;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+    }
+    for (const panel of tabPanels) {
+      panel.hidden = panel.dataset.tabPanel !== tabId;
+    }
+  };
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => {
+      const tabId = btn.dataset.tab === 'extension' ? 'extension' : 'ai';
+      setActiveTab(tabId);
+    });
+  }
 
   const providerSections = Array.from(
     document.querySelectorAll<HTMLElement>('.provider-section[data-provider]'),
@@ -183,6 +214,8 @@ async function initPopup(): Promise<void> {
       section.hidden = section.dataset.provider !== provider;
     }
     keepSessionRow.hidden = provider !== 'opencode';
+    includeImagesCheckbox.checked =
+      providerIncludeImages[provider] ?? fallbackIncludeImages;
     syncHistoryEnabled();
     syncRotationVisibility();
   };
@@ -302,7 +335,13 @@ async function initPopup(): Promise<void> {
     customLogoDataUrl = settings.customLogoDataUrl ?? '';
     syncLogoPreview();
 
-    includeImagesCheckbox.checked = settings.includeImages;
+    autoAskCheckbox.checked = settings.autoAsk ?? false;
+    fallbackIncludeImages = settings.includeImages ?? DEFAULT_SETTINGS.includeImages;
+    providerIncludeImages = { ...(settings.providerIncludeImages ?? {}) };
+    includeImagesCheckbox.checked = getEffectiveIncludeImages(
+      settings,
+      settings.provider,
+    );
     stealthCheckbox.checked = settings.stealthMode ?? false;
     keepSessionCheckbox.checked = settings.opencodeKeepSession ?? false;
     rotationSelect.value = String(
@@ -329,6 +368,13 @@ async function initPopup(): Promise<void> {
     }
   });
 
+  includeImagesCheckbox.addEventListener('change', () => {
+    const value = providerSelect.value;
+    if (isProviderId(value)) {
+      providerIncludeImages[value] = includeImagesCheckbox.checked;
+    }
+  });
+
   openaiBaseUrlInput.addEventListener('input', syncActivePreset);
 
   for (const btn of presetButtons) {
@@ -342,6 +388,7 @@ async function initPopup(): Promise<void> {
         openaiModelInput.value = model;
       }
       syncActivePreset();
+      persistAutoSave();
     });
   }
 
@@ -360,12 +407,14 @@ async function initPopup(): Promise<void> {
 
   resetPromptBtn.addEventListener('click', () => {
     systemPromptTextarea.value = DEFAULT_SYSTEM_PROMPT;
+    persistAutoSave('Промпт сброшен');
   });
 
   clearContextBtn.addEventListener('click', () => {
     contextNotesTextarea.value = '';
     persistCurrentTextareaToState();
     updateContextSizeIndicator();
+    persistAutoSave();
   });
 
   contextNotesTextarea.addEventListener('input', () => {
@@ -381,12 +430,12 @@ async function initPopup(): Promise<void> {
   });
 
   uploadMdBtn.addEventListener('click', () => {
-    if (uploadMode) {
+    if (!isFirefox || uploadMode) {
       uploadMdInput.click();
       return;
     }
-    // Открываем диалог в отдельном окне: в Firefox popup закрывается,
-    // когда нативный диалог забирает фокус, и change-событие теряется.
+    // В Firefox popup закрывается при потере фокуса на нативный диалог выбора
+    // файла, поэтому открываем отдельное окно только в Firefox.
     void browser.windows
       .create({
         url: `${browser.runtime.getURL('/popup.html')}?upload=1`,
@@ -399,9 +448,11 @@ async function initPopup(): Promise<void> {
 
   if (uploadMode) {
     if (uploadTarget === 'logo') {
+      setActiveTab('extension');
       appearanceSection.scrollIntoView();
       uploadLogoBtn.focus();
     } else {
+      setActiveTab('ai');
       uploadMdBtn.focus();
     }
   }
@@ -457,19 +508,19 @@ async function initPopup(): Promise<void> {
       return;
     }
 
-    showToast(
-      files.length === 1 ? 'Файл загружен (нажмите «Сохранить»)' : `Загружено файлов: ${files.length}`,
-      'success',
+    persistAutoSave(
+      files.length === 1
+        ? 'Файл загружен и сохранён'
+        : `Загружено файлов: ${files.length}`,
     );
   });
 
   uploadLogoBtn.addEventListener('click', () => {
-    if (uploadMode) {
+    if (!isFirefox || uploadMode) {
       uploadLogoInput.click();
       return;
     }
-    // Та же ловушка, что и у .md: в Firefox popup закрывается при потере
-    // фокуса нативному диалогу — открываем окно загрузки с target=logo.
+    // Та же особенность Firefox: отдельное окно нужно только в Firefox.
     void browser.windows
       .create({
         url: `${browser.runtime.getURL('/popup.html')}?upload=1&target=logo`,
@@ -527,7 +578,7 @@ async function initPopup(): Promise<void> {
       return;
     }
 
-    showToast('Логотип загружен (нажмите «Сохранить»)', 'success');
+    persistAutoSave('Логотип загружен и сохранён');
   });
 
   removeLogoBtn.addEventListener('click', async () => {
@@ -542,10 +593,7 @@ async function initPopup(): Promise<void> {
       window.close();
       return;
     }
-    showToast(
-      'Свой логотип убран — будет встроенный СТАНКИН (нажмите «Сохранить»)',
-      'success',
-    );
+    persistAutoSave('Свой логотип убран');
   });
 
   deleteProfileBtn.addEventListener('click', () => {
@@ -554,7 +602,7 @@ async function initPopup(): Promise<void> {
     activeContextProfileId = '';
     renderProfileSelect();
     syncTextareaFromActiveProfile();
-    showToast('Профиль удалён (нажмите «Сохранить»)', 'success');
+    persistAutoSave('Профиль удалён');
   });
 
   clearHistoryBtn.addEventListener('click', async () => {
@@ -587,6 +635,11 @@ async function initPopup(): Promise<void> {
       ? openaiReasoningEffortSelect.value
       : DEFAULT_SETTINGS.openaiReasoningEffort;
 
+    const nextProviderIncludeImages: Partial<Record<ProviderId, boolean>> = {
+      ...providerIncludeImages,
+      [provider]: includeImagesCheckbox.checked,
+    };
+
     return {
       provider,
       geminiApiKey: geminiApiKeyInput.value.trim(),
@@ -606,6 +659,8 @@ async function initPopup(): Promise<void> {
       opencodeLocation:
         opencodeLocationInput.value.trim() || DEFAULT_SETTINGS.opencodeLocation,
       includeImages: includeImagesCheckbox.checked,
+      providerIncludeImages: nextProviderIncludeImages,
+      autoAsk: autoAskCheckbox.checked,
       widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
       showWidgetLogo: showWidgetLogoCheckbox.checked,
       customLogoDataUrl,
@@ -619,6 +674,77 @@ async function initPopup(): Promise<void> {
       systemPrompt: systemPromptTextarea.value.trim() || DEFAULT_SYSTEM_PROMPT,
     };
   };
+
+  let isInitialized = false;
+  let autoSaveTimer: number | undefined;
+  let lastSelfSavedJson = '';
+
+  const persistAutoSave = (toastMessage?: string): void => {
+    if (!isInitialized) return;
+    if (autoSaveTimer !== undefined) {
+      window.clearTimeout(autoSaveTimer);
+      autoSaveTimer = undefined;
+    }
+
+    const updated = collectSettingsFromForm();
+    const serialized = JSON.stringify(updated);
+    if (serialized === lastSelfSavedJson) {
+      if (toastMessage) {
+        showToast(toastMessage, 'success');
+      }
+      return;
+    }
+
+    lastSelfSavedJson = serialized;
+    void saveSettings(updated)
+      .then(() => {
+        if (toastMessage) {
+          showToast(toastMessage, 'success');
+        }
+      })
+      .catch((error) => {
+        console.error('[EDU-helper] Failed to auto-save settings:', error);
+        lastSelfSavedJson = '';
+        showToast('Ошибка автосохранения', 'error');
+      });
+  };
+
+  const scheduleAutoSave = (): void => {
+    if (!isInitialized) return;
+    if (autoSaveTimer !== undefined) {
+      window.clearTimeout(autoSaveTimer);
+    }
+    autoSaveTimer = window.setTimeout(() => {
+      autoSaveTimer = undefined;
+      persistAutoSave();
+    }, 200);
+  };
+
+  form.addEventListener('input', (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'file') {
+      return;
+    }
+    scheduleAutoSave();
+  });
+
+  form.addEventListener('change', (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'file') {
+      return;
+    }
+    persistAutoSave();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      persistAutoSave();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    persistAutoSave();
+  });
+  window.addEventListener('blur', () => {
+    persistAutoSave();
+  });
 
   testBtn.addEventListener('click', async () => {
     testBtn.disabled = true;
@@ -652,15 +778,22 @@ async function initPopup(): Promise<void> {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (autoSaveTimer !== undefined) {
+      window.clearTimeout(autoSaveTimer);
+      autoSaveTimer = undefined;
+    }
     saveBtn.disabled = true;
 
     try {
       const updated = collectSettingsFromForm();
+      lastSelfSavedJson = JSON.stringify(updated);
       const saved = await saveSettings(updated);
+      lastSelfSavedJson = JSON.stringify(saved);
       applySettingsToForm(saved);
       showToast('Сохранено!', 'success');
     } catch (error) {
       console.error('[EDU-helper] Failed to save settings:', error);
+      lastSelfSavedJson = '';
       showToast('Ошибка сохранения', 'error');
     } finally {
       saveBtn.disabled = false;
@@ -672,17 +805,27 @@ async function initPopup(): Promise<void> {
     if (areaName !== 'local' || !changes[SETTINGS_STORAGE_KEY]) {
       return;
     }
+    const nextVal = changes[SETTINGS_STORAGE_KEY].newValue;
+    if (nextVal && JSON.stringify(nextVal) === lastSelfSavedJson) {
+      return;
+    }
     void loadSettings()
-      .then(applySettingsToForm)
+      .then((settings) => {
+        lastSelfSavedJson = JSON.stringify(settings);
+        applySettingsToForm(settings);
+      })
       .catch(() => undefined);
   });
 
   try {
     const settings = await loadSettings();
     applySettingsToForm(settings);
+    lastSelfSavedJson = JSON.stringify(collectSettingsFromForm());
   } catch (error) {
     console.error('[EDU-helper] Failed to load settings:', error);
     applySettingsToForm(DEFAULT_SETTINGS);
     showToast('Не удалось загрузить настройки', 'error');
+  } finally {
+    isInitialized = true;
   }
 }
