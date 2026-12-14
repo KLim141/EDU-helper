@@ -868,10 +868,10 @@ export function applyStealthDot(queEl: HTMLElement, answer: string): void {
     const matched =
       boundary.test(ans) || (ans.length >= 3 && text.startsWith(ans));
     if (matched) {
+      // Точка как обычная точка конца предложения: без жирного и без отступа.
       const dot = document.createElement('span');
       dot.setAttribute('data-eh-dot', '1');
-      dot.textContent = ' •';
-      dot.style.fontWeight = '700';
+      dot.textContent = '.';
       label.appendChild(dot);
     }
   }
