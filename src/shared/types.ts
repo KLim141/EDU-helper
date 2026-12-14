@@ -66,7 +66,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   opencodeModel: 'llamacpp/qwen4-local',
   opencodeLocation: '',
   opencodeKeepSession: false,
-  opencodeSessionRotation: 12,
+  opencodeSessionRotation: 10,
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   contextNotes: '',
   contextProfiles: [],
