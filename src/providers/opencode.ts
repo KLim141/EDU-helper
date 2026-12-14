@@ -212,12 +212,19 @@ export function sessionFingerprint(
   baseUrl: string,
   model: string,
 ): string {
-  return [
+  // В хранилище хранится хеш, а не весь промпт (вместе с .md).
+  const src = [
     buildEffectiveSystemPrompt(settings),
     baseUrl,
     model,
     settings.opencodeLocation.trim(),
   ].join('\n');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < src.length; i++) {
+    h ^= src.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
 }
 
 // Очередь сессионных запросов: при переиспользовании два вопроса подряд не
@@ -546,16 +553,9 @@ async function askOpenCodeWithImages(
           freshItems(await readMessages(sessionId!, stop.signal)),
         );
         lastSummary = summary;
-        if (!answer) {
-          return null;
-        }
-        // /wait на уже idle-сессии может вернуть частично сгенерированный
-        // текст: даём один интервал и берём более позднюю версию.
-        await waitWithSignal(POLL_INTERVAL_MS, stop.signal).catch(() => undefined);
-        const later = extractAssistantAnswer(
-          freshItems(await readMessages(sessionId!, stop.signal)),
-        ).answer;
-        return later || answer;
+        // /wait возвращается, когда сессия idle, т.е. после завершения
+        // генерации, поэтому ответ полный и лишнее ожидание не нужно.
+        return answer || null;
       })();
 
       const pollPromise = (async (): Promise<string | null> => {
@@ -623,6 +623,10 @@ async function askOpenCodeWithImages(
       if (err instanceof RequestCancelledError || signal?.aborted) {
         await deleteSession(sessionId);
         await setLiveSession(undefined);
+      } else if (!reused) {
+        // Ошибка/таймаут без отмены: только что созданная сессия осталась
+        // бы сиротой на сервере — удаляем её.
+        await deleteSession(sessionId);
       }
     } else {
       // Без галочки сессия временная: удаляем при любой ошибке, таймауте и
@@ -662,37 +666,34 @@ export async function askOpenCode(
   const keep = settings.opencodeKeepSession;
   const fp = sessionFingerprint(settings, base, settings.opencodeModel);
 
-  let answer: string;
-  if (images.length > 0 || keep) {
-    // Очередь: два вопроса подряд не пишут в сессию параллельно. Чтение
-    // живой сессии и подчистка — внутри очереди, иначе второй быстрый
-    // запрос работал бы со старой записью (пропустил бы ротацию, завёл бы
-    // вторую сессию или недосчитал счётчик).
-    answer = await withSessionQueue(async () => {
-      let live: LiveSessionRecord | undefined;
-      if (keep) {
-        live = await getLiveSession();
-      } else if (!isTest) {
-        // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой. Тест
-        // («Проверить») живую сессию не трогает.
-        const stale = await getLiveSession();
-        if (stale) {
-          await setLiveSession(undefined);
-          try {
-            await fetch(`${base}/api/session/${stale.id}`, {
-              method: 'DELETE',
-              headers,
-              signal: AbortSignal.timeout(5_000),
-            });
-          } catch {
-            // очистка не должна ломать запрос
-          }
+  // Очередь: два вопроса подряд не пишут в сессию параллельно. Чтение
+  // живой сессии и подчистка — внутри очереди, иначе второй быстрый
+  // запрос работал бы со старой записью (пропустил бы ротацию, завёл бы
+  // вторую сессию или недосчитал счётчик).
+  const answer = await withSessionQueue(async (): Promise<string> => {
+    // Подчищаем сессию, оставшуюся от прошлого запуска с галочкой, — на
+    // любом запросе, не только сессионном. Тест («Проверить») её не трогает.
+    if (!keep && !isTest) {
+      const stale = await getLiveSession();
+      if (stale) {
+        await setLiveSession(undefined);
+        try {
+          await fetch(`${base}/api/session/${stale.id}`, {
+            method: 'DELETE',
+            headers,
+            signal: AbortSignal.timeout(5_000),
+          });
+        } catch {
+          // очистка не должна ломать запрос
         }
       }
-      // Отменённый запрос, ещё стоящий в очереди, не трогает общую сессию.
-      if (signal?.aborted) {
-        throw new RequestCancelledError();
-      }
+    }
+    // Отменённый запрос, ещё стоящий в очереди, не трогает общую сессию.
+    if (signal?.aborted) {
+      throw new RequestCancelledError();
+    }
+    if (images.length > 0 || keep) {
+      const live = await getLiveSession();
       return askOpenCodeWithImages(
         base,
         promptText,
@@ -707,8 +708,8 @@ export async function askOpenCode(
         fp,
         signal,
       );
-    });
-  } else {
+    }
+
     const prompt = buildPrompt(promptText, settings, history);
     const endpoint = withLocation(
       `${base}${GENERATE_PATH}`,
@@ -773,11 +774,12 @@ export async function askOpenCode(
       throw new Error('OpenCode API вернул некорректный JSON-ответ.');
     }
 
-    answer = (data.data?.text ?? '').trim();
-    if (!answer) {
+    const text = (data.data?.text ?? '').trim();
+    if (!text) {
       throw new Error('OpenCode API вернул пустой ответ.');
     }
-  }
+    return text;
+  });
 
   return {
     ok: true,

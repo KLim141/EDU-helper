@@ -86,6 +86,11 @@ h1 {
   gap: 5px;
 }
 
+/* .field задает display: flex, который перебивает UA-правило для [hidden]. */
+.field[hidden] {
+  display: none;
+}
+
 .label-row {
   display: flex;
   align-items: center;
