@@ -1,4 +1,8 @@
-import { loadSettings, saveSettings } from '../../src/shared/storage';
+import {
+  loadSettings,
+  saveSettings,
+  SETTINGS_STORAGE_KEY,
+} from '../../src/shared/storage';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_SYSTEM_PROMPT,
@@ -87,6 +91,12 @@ async function initPopup(): Promise<void> {
   let contextProfiles: ContextProfile[] = [];
   let activeContextProfileId = '';
   let manualContextNotes = '';
+
+  // Режим окна загрузки: popup.html?upload=1. Firefox закрывает popup при
+  // потере фокуса, поэтому нативный диалог выбора файла открывается в
+  // отдельном окне, которое не закрывается по blur.
+  const uploadMode =
+    new URLSearchParams(window.location.search).get('upload') === '1';
 
   const saveBtn = getElement<HTMLButtonElement>('save-btn');
   const testBtn = getElement<HTMLButtonElement>('test-btn');
@@ -273,8 +283,25 @@ async function initPopup(): Promise<void> {
   });
 
   uploadMdBtn.addEventListener('click', () => {
-    uploadMdInput.click();
+    if (uploadMode) {
+      uploadMdInput.click();
+      return;
+    }
+    // Открываем диалог в отдельном окне: в Firefox popup закрывается,
+    // когда нативный диалог забирает фокус, и change-событие теряется.
+    void browser.windows
+      .create({
+        url: `${browser.runtime.getURL('/popup.html')}?upload=1`,
+        type: 'popup',
+        width: 460,
+        height: 300,
+      })
+      .catch(() => uploadMdInput.click());
   });
+
+  if (uploadMode) {
+    uploadMdBtn.focus();
+  }
 
   uploadMdInput.addEventListener('change', async () => {
     const files = Array.from(uploadMdInput.files ?? []);
@@ -310,6 +337,23 @@ async function initPopup(): Promise<void> {
     activeContextProfileId = lastProfileId;
     renderProfileSelect();
     syncTextareaFromActiveProfile();
+
+    if (uploadMode) {
+      // В окне загрузки профиль сразу сохраняется в настройки, а окно
+      // закрывается; основной popup обновится через storage.onChanged.
+      try {
+        await saveSettings({
+          contextProfiles: contextProfiles.map((p) => ({ ...p })),
+          activeContextProfileId,
+          contextNotes: manualContextNotes.trim(),
+        });
+      } catch (error) {
+        console.error('[EDU-helper] Failed to save uploaded profile:', error);
+      }
+      window.close();
+      return;
+    }
+
     showToast(
       files.length === 1 ? 'Файл загружен (нажмите «Сохранить»)' : `Загружено файлов: ${files.length}`,
       'success',
@@ -420,6 +464,16 @@ async function initPopup(): Promise<void> {
     } finally {
       saveBtn.disabled = false;
     }
+  });
+
+  // Профиль мог быть сохранён из окна загрузки — обновляем форму.
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes[SETTINGS_STORAGE_KEY]) {
+      return;
+    }
+    void loadSettings()
+      .then(applySettingsToForm)
+      .catch(() => undefined);
   });
 
   try {
