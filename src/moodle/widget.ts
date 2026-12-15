@@ -27,24 +27,15 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
 };
 
 // Пресеты для дропдауна у плашки модели: выбор слова-провайдера переключает
-// провайдера и его модель без входа в попап расширения.
+// только провайдера; модель каждого провайдера остаётся пользовательской.
 const MODEL_PRESETS: ReadonlyArray<{
   provider: ProviderId;
-  model: string;
   word: string;
 }> = [
-  { provider: 'gemini', model: 'gemini-3.5-flash-lite', word: 'gemini' },
-  { provider: 'openai-compat', model: 'llama3.2', word: 'openai-compatible' },
-  {
-    provider: 'claude',
-    model: 'claude-3-5-sonnet-latest',
-    word: 'claude',
-  },
-  {
-    provider: 'opencode',
-    model: 'llamacpp/qwen4-local',
-    word: 'opencode',
-  },
+  { provider: 'gemini', word: 'gemini' },
+  { provider: 'openai-compat', word: 'openai-compatible' },
+  { provider: 'claude', word: 'claude' },
+  { provider: 'opencode', word: 'opencode' },
 ];
 
 function getProviderModel(settings: ExtensionSettings): string {
@@ -60,52 +51,32 @@ function getProviderModel(settings: ExtensionSettings): string {
   }
 }
 
-function setProviderModel(
-  settings: ExtensionSettings,
-  provider: ProviderId,
-  model: string,
-): ExtensionSettings {
-  switch (provider) {
-    case 'gemini':
-      return { ...settings, provider, geminiModel: model };
-    case 'openai-compat':
-      return { ...settings, provider, openaiModel: model };
-    case 'claude':
-      return { ...settings, provider, claudeModel: model };
-    case 'opencode':
-      return { ...settings, provider, opencodeModel: model };
-  }
-}
-
-// Цикл моделей для Alt+A: перебирает четыре пресета по кругу.
+// Цикл провайдеров для Alt+A: перебирает пресеты по кругу.
 let cycleBusy = false;
 
-/** Alt+A: следующая модель из четырёх пресетов по кругу; reverse — обратно. */
+/** Alt+A: следующий провайдер из пресетов по кругу; reverse — обратно. */
 export function cycleModelPreset(reverse = false): void {
   if (cycleBusy) return;
   cycleBusy = true;
   void (async () => {
     try {
       const current = await loadSettings();
-      const cur = {
-        provider: current.provider,
-        model: getProviderModel(current),
-      };
-      const idx = MODEL_PRESETS.findIndex(
-        (p) => p.provider === cur.provider && p.model === cur.model,
-      );
-      // Кастомная модель: вперёд старт с первого пресета, обратно — с последнего.
+      // Ненастроенные провайдеры пропускаем, пока есть хоть один настроенный.
+      const configured = MODEL_PRESETS.filter((p) => isProviderConfigured(current));
+      const list = configured.length > 0 ? configured : MODEL_PRESETS;
+      const idx = list.findIndex((p) => p.provider === current.provider);
       const next =
         idx < 0
           ? reverse
-            ? MODEL_PRESETS[MODEL_PRESETS.length - 1]
-            : MODEL_PRESETS[0]
-          : MODEL_PRESETS[(idx + (reverse ? -1 : 1) + MODEL_PRESETS.length) % MODEL_PRESETS.length];
-      if (!next) return;
-      const updated = setProviderModel(current, next.provider, next.model);
+            ? list[list.length - 1]
+            : list[0]
+          : list[(idx + (reverse ? -1 : 1) + list.length) % list.length];
+      if (!next || next.provider === current.provider) return;
+      // Меняем только провайдера — модель провайдера остаётся пользовательской.
+      const updated = { ...current, provider: next.provider };
       await saveSettings(updated);
     } catch (err) {
-      console.warn('EDU-helper: не удалось переключить модель.', err);
+      console.warn('EDU-helper: не удалось переключить провайдера.', err);
     } finally {
       cycleBusy = false;
     }
@@ -711,6 +682,13 @@ const WIDGET_STYLES = `
   color: var(--eh-page-color, inherit);
 }
 
+.eh-blend .eh-model-toggle {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 22%, transparent);
+  color: var(--eh-page-color, inherit);
+  opacity: 0.8;
+}
+
 .eh-blend .eh-result {
   border-top: 1px solid color-mix(in srgb, var(--eh-page-color, #333333) 18%, transparent);
   background: transparent;
@@ -1014,11 +992,16 @@ function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
 async function captureQuestionScreenshot(
   queEl: HTMLElement,
   host: HTMLElement,
+  scroll = true,
 ): Promise<ExtractedImage> {
   const captureTarget =
     (queEl.querySelector('.formulation') as HTMLElement | null) ?? queEl;
 
-  captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+  // В автозапросе скроллим только по необходимости: пользователь может читать
+  // другое место страницы.
+  if (scroll) {
+    captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+  }
 
   const hostsToHide = new Set<HTMLElement>([host]);
   for (const entry of hostEntries) {
@@ -1867,7 +1850,8 @@ function mountWidgetHost(
     presetSwitchBusy = true;
     try {
       const current = await loadSettings();
-      const next = setProviderModel(current, preset.provider, preset.model);
+      // Меняем только провайдера — модель провайдера остаётся пользовательской.
+      const next = { ...current, provider: preset.provider };
       cachedSettings = next;
       await saveSettings(next);
       updateToolbarMeta(next);
@@ -1904,7 +1888,9 @@ function mountWidgetHost(
       closeModelMenu();
       return;
     }
-    if (!metaModelWrap.contains(event.target as Node)) closeModelMenu();
+    // В Shadow DOM event.target ретаргетится на хост, поэтому contains()
+    // не годится — берём composedPath.
+    if (!event.composedPath().includes(metaModelWrap)) closeModelMenu();
   };
   const onEscKey = (event: KeyboardEvent): void => {
     if (!metaModelWrap.isConnected) {
@@ -1920,7 +1906,8 @@ function mountWidgetHost(
       // fixed + координаты: меню не режется overflow:hidden у карточки.
       const rect = metaModelWrap.getBoundingClientRect();
       modelMenu.style.top = `${rect.bottom + 2}px`;
-      modelMenu.style.left = `${rect.left}px`;
+      // Не даём меню вылезти за правый край окна.
+      modelMenu.style.left = `${Math.min(rect.left, window.innerWidth - 148)}px`;
       modelMenu.hidden = false;
       document.addEventListener('click', onDocClick, true);
       document.addEventListener('keydown', onEscKey, true);
@@ -2147,6 +2134,8 @@ function mountWidgetHost(
     withScreenshot?: boolean;
     /** Игнорировать выключенные изображения в настройках (режим скриншота). */
     forceImages?: boolean;
+    /** Не скроллить к вопросу (автозапрос не должен уводить скролл). */
+    keepScroll?: boolean;
   }): Promise<void> => {
     if (isLoading) return;
 
@@ -2208,7 +2197,11 @@ function mountWidgetHost(
       let promptText = buildQuestionPrompt(question);
 
       if (isScreenshot) {
-        const screenshotImg = await captureQuestionScreenshot(queEl, host);
+        const screenshotImg = await captureQuestionScreenshot(
+          queEl,
+          host,
+          !options?.keepScroll,
+        );
         if (activeRequestId !== requestId) return;
         question.images = [screenshotImg];
         promptText =
@@ -2496,7 +2489,9 @@ function mountWidgetHost(
           return;
         }
         await runAsk(
-          autoAskScreenshot ? { withScreenshot: true, forceImages: true } : undefined,
+          autoAskScreenshot
+            ? { withScreenshot: true, forceImages: true, keepScroll: true }
+            : undefined,
         );
       },
     });

@@ -52,12 +52,6 @@ export default defineContentScript({
   main(ctx) {
     let widgetsHidden = false;
 
-    // Чистка устаревшего ключа MRU-списка моделей при каждом запуске
-    // (механизм удалён; запись безвредна, но больше не нужна).
-    void browser.storage.local
-      .remove('edu_helper_recent_models')
-      .catch(() => undefined);
-
     void loadWidgetsHidden()
       .then((hidden) => {
         widgetsHidden = hidden;
@@ -70,8 +64,9 @@ export default defineContentScript({
     void loadSettings()
       .then((settings) => {
         setStealthMode(Boolean(settings.stealthMode));
-        setAutoAsk(Boolean(settings.autoAsk));
+        // Флаг скриншот-режима до автозапроса: очередь планируется сразу.
         setAutoAskScreenshot(Boolean(settings.screenshotAsk));
+        setAutoAsk(Boolean(settings.autoAsk));
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме
@@ -226,8 +221,8 @@ export default defineContentScript({
           | { stealthMode?: boolean; autoAsk?: boolean; screenshotAsk?: boolean }
           | undefined;
         setStealthMode(Boolean(next?.stealthMode));
-        setAutoAsk(Boolean(next?.autoAsk));
         setAutoAskScreenshot(Boolean(next?.screenshotAsk));
+        setAutoAsk(Boolean(next?.autoAsk));
       }
     };
 

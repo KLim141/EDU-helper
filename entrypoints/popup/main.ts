@@ -282,6 +282,11 @@ async function initPopup(): Promise<void> {
     }
   };
 
+  // Без изображений скриншот-режим бессмысленен — гасим галочку.
+  const syncScreenshotAskEnabled = (): void => {
+    screenshotAskCheckbox.disabled = !includeImagesCheckbox.checked;
+  };
+
   autoAskCheckbox.addEventListener('change', syncScreenshotAskVisibility);
 
   stealthCheckbox.addEventListener('change', syncStealthDotDurationVisibility);
@@ -388,6 +393,7 @@ async function initPopup(): Promise<void> {
     autoAskCheckbox.checked = settings.autoAsk ?? false;
     screenshotAskCheckbox.checked = settings.screenshotAsk ?? false;
     syncScreenshotAskVisibility();
+    syncScreenshotAskEnabled();
     fallbackIncludeImages = settings.includeImages ?? DEFAULT_SETTINGS.includeImages;
     providerIncludeImages = { ...(settings.providerIncludeImages ?? {}) };
     includeImagesCheckbox.checked = getEffectiveIncludeImages(
@@ -421,6 +427,7 @@ async function initPopup(): Promise<void> {
     const value = providerSelect.value;
     if (isProviderId(value)) {
       syncProviderVisibility(value);
+      syncScreenshotAskEnabled();
     }
   });
 
@@ -429,6 +436,7 @@ async function initPopup(): Promise<void> {
     if (isProviderId(value)) {
       providerIncludeImages[value] = includeImagesCheckbox.checked;
     }
+    syncScreenshotAskEnabled();
   });
 
   openaiBaseUrlInput.addEventListener('input', syncActivePreset);
