@@ -156,12 +156,11 @@ export default defineContentScript({
         void saveSettings({ stealthMode: next });
         return;
       }
-      // Alt+A — цикл по четырём пресетам моделей по кругу.
+      // Alt+A — цикл по четырём пресетам по кругу; с Shift — в обратном.
       if (
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
-        !event.shiftKey &&
         event.code === 'KeyA'
       ) {
         if (event.repeat) return;
@@ -176,7 +175,7 @@ export default defineContentScript({
           return;
         }
         event.preventDefault();
-        cycleModelPreset();
+        cycleModelPreset(event.shiftKey);
         return;
       }
       // Alt+1 / Alt+2 / Alt+3 — «Спросить ИИ», «Спросить скриншотом» и «Глубже (HIGH)»

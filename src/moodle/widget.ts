@@ -80,8 +80,8 @@ function setProviderModel(
 // Цикл моделей для Alt+A: перебирает четыре пресета по кругу.
 let cycleBusy = false;
 
-/** Alt+A: следующая модель из четырёх пресетов по кругу. */
-export function cycleModelPreset(): void {
+/** Alt+A: следующая модель из четырёх пресетов по кругу; reverse — обратно. */
+export function cycleModelPreset(reverse = false): void {
   if (cycleBusy) return;
   cycleBusy = true;
   void (async () => {
@@ -94,8 +94,13 @@ export function cycleModelPreset(): void {
       const idx = MODEL_PRESETS.findIndex(
         (p) => p.provider === cur.provider && p.model === cur.model,
       );
-      // Кастомная модель (idx=-1) — цикл стартует с первого пресета.
-      const next = MODEL_PRESETS[(idx + 1) % MODEL_PRESETS.length];
+      // Кастомная модель: вперёд старт с первого пресета, обратно — с последнего.
+      const next =
+        idx < 0
+          ? reverse
+            ? MODEL_PRESETS[MODEL_PRESETS.length - 1]
+            : MODEL_PRESETS[0]
+          : MODEL_PRESETS[(idx + (reverse ? -1 : 1) + MODEL_PRESETS.length) % MODEL_PRESETS.length];
       if (!next) return;
       const updated = setProviderModel(current, next.provider, next.model);
       await saveSettings(updated);
