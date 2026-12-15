@@ -1,6 +1,6 @@
 import { buildQuestionPrompt } from '../shared/prompt';
 import { STANKIN_LOGO_DATA_URL } from '../shared/stankinLogo';
-import { loadSettings } from '../shared/storage';
+import { loadSettings, saveSettings } from '../shared/storage';
 import { lastTraceLine } from '../shared/trace';
 import {
   getEffectiveIncludeImages,
@@ -25,6 +25,65 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
 };
+
+// Пресеты модели для дропдауна в тулбаре виджета: выбор сразу переключает
+// провайдера и модель без входа в попап расширения.
+const MODEL_PRESETS: ReadonlyArray<{
+  provider: ProviderId;
+  model: string;
+  label: string;
+}> = [
+  {
+    provider: 'gemini',
+    model: 'gemini-3.5-flash-lite',
+    label: 'Gemini · gemini-3.5-flash-lite',
+  },
+  {
+    provider: 'openai-compat',
+    model: 'llama3.2',
+    label: 'OpenAI-compat · llama3.2 (локально)',
+  },
+  {
+    provider: 'claude',
+    model: 'claude-3-5-sonnet-latest',
+    label: 'Claude · claude-3-5-sonnet',
+  },
+  {
+    provider: 'opencode',
+    model: 'llamacpp/qwen4-local',
+    label: 'OpenCode · qwen4-local',
+  },
+];
+
+function getProviderModel(settings: ExtensionSettings): string {
+  switch (settings.provider) {
+    case 'gemini':
+      return settings.geminiModel;
+    case 'openai-compat':
+      return settings.openaiModel;
+    case 'claude':
+      return settings.claudeModel;
+    case 'opencode':
+      return settings.opencodeModel;
+  }
+}
+
+function setProviderModel(
+  settings: ExtensionSettings,
+  provider: ProviderId,
+  model: string,
+): ExtensionSettings {
+  switch (provider) {
+    case 'gemini':
+      return { ...settings, provider, geminiModel: model };
+    case 'openai-compat':
+      return { ...settings, provider, openaiModel: model };
+    case 'claude':
+      return { ...settings, provider, claudeModel: model };
+    case 'opencode':
+      return { ...settings, provider, opencodeModel: model };
+  }
+}
 
 const WIDGET_STYLES = `
 :host {
@@ -109,6 +168,26 @@ const WIDGET_STYLES = `
   border-color: #b7d5b0;
   background: #f3f8f1;
   color: #3b6b31;
+}
+
+/* Дропдаун пресетов модели рядом с плашкой модели в тулбаре. */
+.eh-model-select {
+  padding: 2px 4px;
+  border: 1px solid #d1d5db;
+  border-radius: 0;
+  background: #ffffff;
+  color: #64748b;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  max-width: 220px;
+  cursor: pointer;
+}
+
+.eh-model-select:hover {
+  border-color: #94a3b8;
+  color: #334155;
 }
 
 .eh-btn {
@@ -1689,6 +1768,23 @@ function mountWidgetHost(
   toolbarMeta.className = 'eh-toolbar-meta';
   toolbar.appendChild(toolbarMeta);
 
+  // Дропдаун пресетов модели: переключение провайдера+модели без попапа.
+  const modelPresetSelect = document.createElement('select');
+  modelPresetSelect.className = 'eh-model-select';
+  modelPresetSelect.title = 'Переключить модель (пресет) без входа в расширение';
+  modelPresetSelect.setAttribute('aria-label', 'Пресет модели');
+  modelPresetSelect.addEventListener('change', () => {
+    const preset = MODEL_PRESETS[Number(modelPresetSelect.value)];
+    if (!preset) return;
+    void (async () => {
+      const current = await loadSettings();
+      const next = setProviderModel(current, preset.provider, preset.model);
+      cachedSettings = next;
+      await saveSettings(next);
+      updateToolbarMeta(next);
+    })();
+  });
+
   const updateToolbarMeta = (settings: ExtensionSettings): void => {
     // Внешний вид: тема «В тон странице» + логотип (встроенный СТАНКИН или свой).
     const isBlend = settings.widgetTheme === 'blend';
@@ -1726,6 +1822,30 @@ function mountWidgetHost(
     modelChip.textContent = modelLabel;
     modelChip.title = `Текущая модель: ${modelLabel}`;
     toolbarMeta.appendChild(modelChip);
+
+    // Пресеты: если текущая модель совпадает с пресетом — он выбран, иначе
+    // показываем отключённый пункт «Текущая: …» и полный список пресетов.
+    modelPresetSelect.replaceChildren();
+    const matchIdx = MODEL_PRESETS.findIndex(
+      (p) =>
+        p.provider === settings.provider && p.model === getProviderModel(settings),
+    );
+    if (matchIdx < 0) {
+      const currentOpt = document.createElement('option');
+      currentOpt.value = '';
+      currentOpt.disabled = true;
+      currentOpt.selected = true;
+      currentOpt.textContent = `Текущая: ${modelLabel}`;
+      modelPresetSelect.appendChild(currentOpt);
+    }
+    MODEL_PRESETS.forEach((preset, index) => {
+      const opt = document.createElement('option');
+      opt.value = String(index);
+      opt.textContent = preset.label;
+      modelPresetSelect.appendChild(opt);
+    });
+    modelPresetSelect.value = matchIdx >= 0 ? String(matchIdx) : '';
+    toolbarMeta.appendChild(modelPresetSelect);
   };
 
   hostEntries.push({
