@@ -270,7 +270,7 @@ async function initPopup(): Promise<void> {
     stealthDotDurationField.hidden = !stealthCheckbox.checked;
   };
 
-  // «Автовопрос скриншотом» доступен только при включённом автозапросе.
+  // «Автозапрос скриншотом» доступен только при включённом автозапросе.
   // При скрытии галочка сбрасывается, чтобы старое значение не всплывало
   // при повторном включении автозапроса (в хранилище и так пишется false).
   const syncScreenshotAskVisibility = (): void => {
