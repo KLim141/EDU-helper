@@ -52,6 +52,12 @@ export default defineContentScript({
   main(ctx) {
     let widgetsHidden = false;
 
+    // Однократная чистка устаревшего ключа MRU-списка моделей (механизм
+    // удалён; запись безвредна, но больше не нужна).
+    void browser.storage.local
+      .remove('edu_helper_recent_models')
+      .catch(() => undefined);
+
     void loadWidgetsHidden()
       .then((hidden) => {
         widgetsHidden = hidden;
