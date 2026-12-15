@@ -26,32 +26,24 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   opencode: 'OpenCode',
 };
 
-// Пресеты модели для дропдауна в тулбаре виджета: выбор сразу переключает
-// провайдера и модель без входа в попап расширения.
+// Пресеты для дропдауна у плашки модели: выбор слова-провайдера переключает
+// провайдера и его модель без входа в попап расширения.
 const MODEL_PRESETS: ReadonlyArray<{
   provider: ProviderId;
   model: string;
-  label: string;
+  word: string;
 }> = [
-  {
-    provider: 'gemini',
-    model: 'gemini-3.5-flash-lite',
-    label: 'Gemini · gemini-3.5-flash-lite',
-  },
-  {
-    provider: 'openai-compat',
-    model: 'llama3.2',
-    label: 'OpenAI-compat · llama3.2 (локально)',
-  },
+  { provider: 'gemini', model: 'gemini-3.5-flash-lite', word: 'gemini' },
+  { provider: 'openai-compat', model: 'llama3.2', word: 'openai-compatible' },
   {
     provider: 'claude',
     model: 'claude-3-5-sonnet-latest',
-    label: 'Claude · claude-3-5-sonnet',
+    word: 'claude',
   },
   {
     provider: 'opencode',
     model: 'llamacpp/qwen4-local',
-    label: 'OpenCode · qwen4-local',
+    word: 'opencode',
   },
 ];
 
@@ -170,29 +162,62 @@ const WIDGET_STYLES = `
   color: #3b6b31;
 }
 
-/* Дропдаун пресетов модели рядом с плашкой модели в тулбаре. */
-.eh-model-select {
-  padding: 2px 4px;
+/* Квадратик-кнопка справа от плашки модели и её дропдаун провайдеров. */
+.eh-meta-model-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.eh-model-toggle {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid #d1d5db;
   border-radius: 0;
   background: #ffffff;
   color: #64748b;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.3;
-  max-width: 220px;
+  font-size: 10px;
+  line-height: 1;
   cursor: pointer;
 }
 
-.eh-model-select:hover {
+.eh-model-toggle:hover {
   border-color: #94a3b8;
   color: #334155;
 }
 
-.eh-model-select:disabled {
-  opacity: 0.6;
-  cursor: default;
+.eh-model-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 2px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+.eh-model-menu-item {
+  padding: 4px 10px;
+  border: 0;
+  background: #ffffff;
+  color: #334155;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.eh-model-menu-item:hover {
+  background: #f1f5f9;
 }
 
 .eh-btn {
@@ -1773,40 +1798,91 @@ function mountWidgetHost(
   toolbarMeta.className = 'eh-toolbar-meta';
   toolbar.appendChild(toolbarMeta);
 
-  // Дропдаун пресетов модели: переключение провайдера+модели без попапа.
-  const modelPresetSelect = document.createElement('select');
-  modelPresetSelect.className = 'eh-model-select';
-  modelPresetSelect.title = 'Переключить модель (пресет) без входа в расширение';
-  modelPresetSelect.setAttribute('aria-label', 'Пресет модели');
-  modelPresetSelect.addEventListener('change', () => {
-    if (modelPresetSelect.value === '') return;
-    const preset = MODEL_PRESETS[Number(modelPresetSelect.value)];
-    if (!preset) return;
-    // Блокируем дропдаун на время переключения — иначе два быстрых выбора
-    // интерливинятся и хранилище может сойтись не с последним пресетом.
-    modelPresetSelect.disabled = true;
-    void (async () => {
-      try {
-        const current = await loadSettings();
-        const next = setProviderModel(current, preset.provider, preset.model);
-        cachedSettings = next;
-        await saveSettings(next);
-        updateToolbarMeta(next);
-      } catch {
-        // Сохранение не удалось — пересинхронизируем дропдаун и кэш с
-        // реальными настройками, чтобы не показывать неприменённый пресет.
-        const fresh = await loadSettings().catch((err) => {
-          console.warn('EDU-helper: не удалось перечитать настройки.', err);
-          return null;
-        });
-        if (fresh) {
-          cachedSettings = fresh;
-          updateToolbarMeta(fresh);
-        }
-      } finally {
-        modelPresetSelect.disabled = false;
+  // Квадратик справа от плашки модели: по клику — дропдаун из четырёх
+  // слов-провайдеров под плашкой; выбор переключает провайдера+модель.
+  const metaModelWrap = document.createElement('span');
+  metaModelWrap.className = 'eh-meta-model-wrap';
+
+  const modelMenuBtn = document.createElement('button');
+  modelMenuBtn.type = 'button';
+  modelMenuBtn.className = 'eh-model-toggle';
+  modelMenuBtn.textContent = '▾';
+  modelMenuBtn.title = 'Переключить провайдера/модель без входа в расширение';
+  modelMenuBtn.setAttribute('aria-label', 'Пресеты модели');
+
+  const modelMenu = document.createElement('span');
+  modelMenu.className = 'eh-model-menu';
+  modelMenu.hidden = true;
+  for (const preset of MODEL_PRESETS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'eh-model-menu-item';
+    item.textContent = preset.word;
+    item.dataset.provider = preset.provider;
+    modelMenu.appendChild(item);
+  }
+  metaModelWrap.append(modelMenuBtn, modelMenu);
+
+  let presetSwitchBusy = false;
+
+  const applyModelPreset = async (preset: (typeof MODEL_PRESETS)[number]): Promise<void> => {
+    if (presetSwitchBusy) return;
+    presetSwitchBusy = true;
+    try {
+      const current = await loadSettings();
+      const next = setProviderModel(current, preset.provider, preset.model);
+      cachedSettings = next;
+      await saveSettings(next);
+      updateToolbarMeta(next);
+    } catch {
+      // Сохранение не удалось — пересинхронизируем кэш и плашку с реальными
+      // настройками, чтобы не показывать неприменённый пресет.
+      const fresh = await loadSettings().catch((err) => {
+        console.warn('EDU-helper: не удалось перечитать настройки.', err);
+        return null;
+      });
+      if (fresh) {
+        cachedSettings = fresh;
+        updateToolbarMeta(fresh);
       }
-    })();
+    } finally {
+      presetSwitchBusy = false;
+    }
+  };
+
+  const closeModelMenu = (): void => {
+    if (modelMenu.hidden) return;
+    modelMenu.hidden = true;
+    document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('keydown', onEscKey, true);
+  };
+  const onDocClick = (event: MouseEvent): void => {
+    if (!metaModelWrap.contains(event.target as Node)) closeModelMenu();
+  };
+  const onEscKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') closeModelMenu();
+  };
+
+  modelMenuBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (modelMenu.hidden) {
+      modelMenu.hidden = false;
+      document.addEventListener('click', onDocClick, true);
+      document.addEventListener('keydown', onEscKey, true);
+    } else {
+      closeModelMenu();
+    }
+  });
+
+  modelMenu.addEventListener('click', (event) => {
+    const item = (event.target as HTMLElement).closest<HTMLButtonElement>(
+      '.eh-model-menu-item',
+    );
+    if (!item) return;
+    const preset = MODEL_PRESETS.find((p) => p.provider === item.dataset.provider);
+    if (!preset) return;
+    closeModelMenu();
+    void applyModelPreset(preset);
   });
 
   const updateToolbarMeta = (settings: ExtensionSettings): void => {
@@ -1845,31 +1921,8 @@ function mountWidgetHost(
     modelChip.className = 'eh-meta-chip';
     modelChip.textContent = modelLabel;
     modelChip.title = `Текущая модель: ${modelLabel}`;
-    toolbarMeta.appendChild(modelChip);
-
-    // Пресеты: если текущая модель совпадает с пресетом — он выбран, иначе
-    // показываем отключённый пункт «Текущая: …» и полный список пресетов.
-    modelPresetSelect.replaceChildren();
-    const matchIdx = MODEL_PRESETS.findIndex(
-      (p) =>
-        p.provider === settings.provider && p.model === getProviderModel(settings),
-    );
-    if (matchIdx < 0) {
-      const currentOpt = document.createElement('option');
-      currentOpt.value = '';
-      currentOpt.disabled = true;
-      currentOpt.selected = true;
-      currentOpt.textContent = `Текущая: ${modelLabel}`;
-      modelPresetSelect.appendChild(currentOpt);
-    }
-    MODEL_PRESETS.forEach((preset, index) => {
-      const opt = document.createElement('option');
-      opt.value = String(index);
-      opt.textContent = preset.label;
-      modelPresetSelect.appendChild(opt);
-    });
-    modelPresetSelect.value = matchIdx >= 0 ? String(matchIdx) : '';
-    toolbarMeta.appendChild(modelPresetSelect);
+    metaModelWrap.insertBefore(modelChip, modelMenuBtn);
+    toolbarMeta.appendChild(metaModelWrap);
   };
 
   hostEntries.push({
