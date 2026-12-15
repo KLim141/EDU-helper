@@ -12,12 +12,14 @@ import {
   triggerWidgetAsk,
   cycleRecentModel,
   noteCurrentModel,
+  seedRecentModels,
 } from '../src/moodle/widget';
 import {
   loadSettings,
   loadWidgetsHidden,
   saveSettings,
   saveWidgetsHidden,
+  loadRecentModels,
   SETTINGS_STORAGE_KEY,
   WIDGETS_HIDDEN_STORAGE_KEY,
 } from '../src/shared/storage';
@@ -67,7 +69,10 @@ export default defineContentScript({
         setStealthMode(Boolean(settings.stealthMode));
         setAutoAsk(Boolean(settings.autoAsk));
         setAutoAskScreenshot(Boolean(settings.screenshotAsk));
-        noteCurrentModel(settings);
+        void loadRecentModels().then((list) => {
+          seedRecentModels(list);
+          noteCurrentModel(settings);
+        });
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме

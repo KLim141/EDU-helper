@@ -1,6 +1,6 @@
 import { buildQuestionPrompt } from '../shared/prompt';
 import { STANKIN_LOGO_DATA_URL } from '../shared/stankinLogo';
-import { loadSettings, saveSettings } from '../shared/storage';
+import { loadSettings, saveSettings, loadRecentModels, saveRecentModels } from '../shared/storage';
 import { lastTraceLine } from '../shared/trace';
 import {
   getEffectiveIncludeImages,
@@ -78,8 +78,18 @@ function setProviderModel(
 }
 
 // Последние использованные модели для Alt+A (как алт-таб): свежая — первая.
+// Список персистится в storage, чтобы переживать переходы между страницами.
 const recentModels: Array<{ provider: ProviderId; model: string }> = [];
 let lastNotedModel: { provider: ProviderId; model: string } | null = null;
+
+/** Восстановить список недавних моделей из хранилища при загрузке страницы. */
+export function seedRecentModels(list: Array<{ provider: string; model: string }>): void {
+  recentModels.length = 0;
+  for (const entry of list) {
+    if (recentModels.length >= 8) break;
+    recentModels.push({ provider: entry.provider as ProviderId, model: entry.model });
+  }
+}
 
 /** Записать использование модели (без дублей, максимум 8 записей). */
 export function noteModelUse(provider: ProviderId, model: string): void {
@@ -89,6 +99,7 @@ export function noteModelUse(provider: ProviderId, model: string): void {
   if (idx >= 0) recentModels.splice(idx, 1);
   recentModels.unshift({ provider, model });
   if (recentModels.length > 8) recentModels.length = 8;
+  void saveRecentModels(recentModels.map((m) => ({ ...m })));
 }
 
 /** Отметить текущую модель настроек (для MRU-цикла Alt+A). */
