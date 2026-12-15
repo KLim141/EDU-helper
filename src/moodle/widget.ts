@@ -87,8 +87,9 @@ export function seedRecentModels(list: Array<{ provider: string; model: string }
   recentModels.length = 0;
   for (const entry of list) {
     if (recentModels.length >= 8) break;
-    // Мусор в хранилище не допускаем: провайдер должен быть известным.
-    if (!(entry.provider in PROVIDER_LABELS)) continue;
+    // Мусор в хранилище не допускаем: провайдер должен быть известным
+    // (hasOwn, чтобы прототипные ключи вроде toString не прошли).
+    if (!Object.hasOwn(PROVIDER_LABELS, entry.provider)) continue;
     recentModels.push({ provider: entry.provider as ProviderId, model: entry.model });
   }
 }
