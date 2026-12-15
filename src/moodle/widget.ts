@@ -1040,69 +1040,76 @@ async function captureQuestionScreenshot(
     el.style.visibility = 'hidden';
   }
 
-  let response: CaptureTabResponse | undefined;
+  // Внешний finally возвращает скролл на любом пути выхода (успех или
+  // исключение: таймаут фонового сервиса, ошибка декодирования, нет canvas).
   try {
-    // Wait two frames so the browser repaints without our widgets visible
-    await waitAnimationFrame();
-    await waitAnimationFrame();
+    let response: CaptureTabResponse | undefined;
+    try {
+      // Wait two frames so the browser repaints without our widgets visible
+      await waitAnimationFrame();
+      await waitAnimationFrame();
 
-    const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
-    response = await sendWithTimeout<CaptureTabResponse | undefined>(msg);
+      const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
+      response = await sendWithTimeout<CaptureTabResponse | undefined>(msg);
+    } finally {
+      for (const { el, visibility } of prevVisibilities) {
+        el.style.visibility = visibility;
+      }
+    }
+
+    if (!response || !response.ok) {
+      throw new Error(
+        response?.error ?? 'Не удалось захватить скриншот вкладки.',
+      );
+    }
+
+    const rect = captureTarget.getBoundingClientRect();
+    const fullImg = await loadImageFromDataUrl(response.dataUrl);
+    const scaleX = fullImg.naturalWidth / Math.max(1, window.innerWidth);
+    const scaleY = fullImg.naturalHeight / Math.max(1, window.innerHeight);
+
+    const sx = Math.max(0, Math.floor(rect.left * scaleX));
+    const sy = Math.max(0, Math.floor(rect.top * scaleY));
+    const sw = Math.min(
+      fullImg.naturalWidth - sx,
+      Math.max(1, Math.ceil(rect.width * scaleX)),
+    );
+    const sh = Math.min(
+      fullImg.naturalHeight - sy,
+      Math.max(1, Math.ceil(rect.height * scaleY)),
+    );
+
+    const maxOutWidth = 1400;
+    const outScale = sw > maxOutWidth ? maxOutWidth / sw : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * outScale));
+    canvas.height = Math.max(1, Math.round(sh * outScale));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D контекст недоступен.');
+    }
+    ctx.drawImage(fullImg, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+    const croppedDataUrl = canvas.toDataURL('image/png');
+    const base64 = croppedDataUrl.replace(/^data:image\/png;base64,/, '');
+
+    return {
+      url: 'screenshot://question',
+      alt: 'Скриншот блока вопроса',
+      mimeType: 'image/png',
+      base64,
+    };
   } finally {
-    for (const { el, visibility } of prevVisibilities) {
-      el.style.visibility = visibility;
-    }
-  }
-
-  if (!response || !response.ok) {
+    // Возвращаем пользователю его позицию, если скролдили ради захвата.
     if (scrolled) {
-      window.scrollTo({ left: savedScrollX, top: savedScrollY, behavior: 'instant' });
+      window.scrollTo({
+        left: savedScrollX,
+        top: savedScrollY,
+        behavior: 'instant',
+      });
     }
-    throw new Error(response?.error ?? 'Не удалось захватить скриншот вкладки.');
   }
-
-  const rect = captureTarget.getBoundingClientRect();
-  const fullImg = await loadImageFromDataUrl(response.dataUrl);
-  const scaleX = fullImg.naturalWidth / Math.max(1, window.innerWidth);
-  const scaleY = fullImg.naturalHeight / Math.max(1, window.innerHeight);
-
-  const sx = Math.max(0, Math.floor(rect.left * scaleX));
-  const sy = Math.max(0, Math.floor(rect.top * scaleY));
-  const sw = Math.min(
-    fullImg.naturalWidth - sx,
-    Math.max(1, Math.ceil(rect.width * scaleX)),
-  );
-  const sh = Math.min(
-    fullImg.naturalHeight - sy,
-    Math.max(1, Math.ceil(rect.height * scaleY)),
-  );
-
-  const maxOutWidth = 1400;
-  const outScale = sw > maxOutWidth ? maxOutWidth / sw : 1;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(sw * outScale));
-  canvas.height = Math.max(1, Math.round(sh * outScale));
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas 2D контекст недоступен.');
-  }
-  ctx.drawImage(fullImg, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-
-  const croppedDataUrl = canvas.toDataURL('image/png');
-  const base64 = croppedDataUrl.replace(/^data:image\/png;base64,/, '');
-
-  // Возвращаем пользователю его позицию, если скролдили ради захвата.
-  if (scrolled) {
-    window.scrollTo({ left: savedScrollX, top: savedScrollY, behavior: 'instant' });
-  }
-
-  return {
-    url: 'screenshot://question',
-    alt: 'Скриншот блока вопроса',
-    mimeType: 'image/png',
-    base64,
-  };
 }
 
 interface HostEntry {
