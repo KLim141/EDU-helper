@@ -87,6 +87,8 @@ export function seedRecentModels(list: Array<{ provider: string; model: string }
   recentModels.length = 0;
   for (const entry of list) {
     if (recentModels.length >= 8) break;
+    // Мусор в хранилище не допускаем: провайдер должен быть известным.
+    if (!(entry.provider in PROVIDER_LABELS)) continue;
     recentModels.push({ provider: entry.provider as ProviderId, model: entry.model });
   }
 }
@@ -117,25 +119,33 @@ export function noteCurrentModel(settings: ExtensionSettings): void {
 }
 
 /** Alt+A: следующая модель из недавних; если недавних меньше двух — цикл по всем пресетам. */
+let cycleBusy = false;
 export function cycleRecentModel(): void {
+  if (cycleBusy) return;
+  cycleBusy = true;
   void (async () => {
-    const current = await loadSettings();
-    const cur = {
-      provider: current.provider,
-      model: getProviderModel(current),
-    };
-    const list =
-      recentModels.length >= 2
-        ? recentModels
-        : MODEL_PRESETS.map((p) => ({ provider: p.provider, model: p.model }));
-    const idx = list.findIndex(
-      (m) => m.provider === cur.provider && m.model === cur.model,
-    );
-    const next = list[(idx + 1) % list.length];
-    if (!next) return;
-    const updated = setProviderModel(current, next.provider, next.model);
-    cachedSettings = updated;
-    await saveSettings(updated);
+    try {
+      const current = await loadSettings();
+      const cur = {
+        provider: current.provider,
+        model: getProviderModel(current),
+      };
+      const list =
+        recentModels.length >= 2
+          ? recentModels
+          : MODEL_PRESETS.map((p) => ({ provider: p.provider, model: p.model }));
+      const idx = list.findIndex(
+        (m) => m.provider === cur.provider && m.model === cur.model,
+      );
+      const next = list[(idx + 1) % list.length];
+      if (!next) return;
+      const updated = setProviderModel(current, next.provider, next.model);
+      await saveSettings(updated);
+    } catch (err) {
+      console.warn('EDU-helper: не удалось переключить модель.', err);
+    } finally {
+      cycleBusy = false;
+    }
   })();
 }
 

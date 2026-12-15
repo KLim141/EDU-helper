@@ -69,10 +69,14 @@ export default defineContentScript({
         setStealthMode(Boolean(settings.stealthMode));
         setAutoAsk(Boolean(settings.autoAsk));
         setAutoAskScreenshot(Boolean(settings.screenshotAsk));
-        void loadRecentModels().then((list) => {
-          seedRecentModels(list);
-          noteCurrentModel(settings);
-        });
+        void loadRecentModels()
+          .then((list) => {
+            seedRecentModels(list);
+            noteCurrentModel(settings);
+          })
+          .catch(() => {
+            // storage недоступен — MRU останется пустым, цикл по пресетам.
+          });
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме
@@ -233,7 +237,7 @@ export default defineContentScript({
         setAutoAskScreenshot(Boolean(next?.screenshotAsk));
         // MRU для Alt+A: любое изменение настроек (попап, дропдаун, Alt+A)
         // обновляет список последних использованных моделей.
-        void loadSettings().then(noteCurrentModel);
+        void loadSettings().then(noteCurrentModel).catch(() => undefined);
       }
     };
 
