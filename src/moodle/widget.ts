@@ -1793,10 +1793,16 @@ function mountWidgetHost(
         await saveSettings(next);
         updateToolbarMeta(next);
       } catch {
-        // Сохранение не удалось — пересинхронизируем дропдаун с реальными
-        // настройками, чтобы не показывать неприменённый пресет.
-        const fresh = await loadSettings().catch(() => null);
-        if (fresh) updateToolbarMeta(fresh);
+        // Сохранение не удалось — пересинхронизируем дропдаун и кэш с
+        // реальными настройками, чтобы не показывать неприменённый пресет.
+        const fresh = await loadSettings().catch((err) => {
+          console.warn('EDU-helper: не удалось перечитать настройки.', err);
+          return null;
+        });
+        if (fresh) {
+          cachedSettings = fresh;
+          updateToolbarMeta(fresh);
+        }
       } finally {
         modelPresetSelect.disabled = false;
       }
