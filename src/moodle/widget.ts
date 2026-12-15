@@ -1146,7 +1146,7 @@ export function setAutoAsk(value: boolean): void {
   }
 }
 
-/** Режим автозапроса скриншотом — применяется к новым вопросам очереди. */
+/** Режим автозапроса скриншотом — читается при выполнении каждого вопроса очереди. */
 export function setAutoAskScreenshot(value: boolean): void {
   autoAskScreenshot = value;
 }

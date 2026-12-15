@@ -271,10 +271,15 @@ async function initPopup(): Promise<void> {
   };
 
   // «Автовопрос скриншотом» доступен только при включённом автозапросе.
+  // При скрытии галочка сбрасывается, чтобы старое значение не всплывало
+  // при повторном включении автозапроса (в хранилище и так пишется false).
   const syncScreenshotAskVisibility = (): void => {
     const show = autoAskCheckbox.checked;
     screenshotAskRow.hidden = !show;
     screenshotAskHint.hidden = !show;
+    if (!show) {
+      screenshotAskCheckbox.checked = false;
+    }
   };
 
   autoAskCheckbox.addEventListener('change', syncScreenshotAskVisibility);
