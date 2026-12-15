@@ -38,19 +38,6 @@ const MODEL_PRESETS: ReadonlyArray<{
   { provider: 'opencode', word: 'opencode' },
 ];
 
-function getProviderModel(settings: ExtensionSettings): string {
-  switch (settings.provider) {
-    case 'gemini':
-      return settings.geminiModel;
-    case 'openai-compat':
-      return settings.openaiModel;
-    case 'claude':
-      return settings.claudeModel;
-    case 'opencode':
-      return settings.opencodeModel;
-  }
-}
-
 // Цикл провайдеров для Alt+A: перебирает пресеты по кругу.
 let cycleBusy = false;
 
@@ -1016,10 +1003,27 @@ async function captureQuestionScreenshot(
   const captureTarget =
     (queEl.querySelector('.formulation') as HTMLElement | null) ?? queEl;
 
-  // В автозапросе скроллим только по необходимости: пользователь может читать
-  // другое место страницы.
+  // captureVisibleTab снимает только видимую область вкладки, поэтому блок
+  // должен быть в кадре. В ручном режиме скроллим всегда; в автозапросе
+  // (keepScroll) — только если блок не целиком во вьюпорте, а позицию
+  // пользователя восстанавливаем после захвата.
+  const savedScrollX = window.scrollX;
+  const savedScrollY = window.scrollY;
+  let scrolled = false;
   if (scroll) {
     captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+    scrolled = true;
+  } else {
+    const r = captureTarget.getBoundingClientRect();
+    const inView =
+      r.top >= 0 &&
+      r.bottom <= window.innerHeight &&
+      r.left >= 0 &&
+      r.right <= window.innerWidth;
+    if (!inView) {
+      captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+      scrolled = true;
+    }
   }
 
   const hostsToHide = new Set<HTMLElement>([host]);
@@ -1051,6 +1055,9 @@ async function captureQuestionScreenshot(
   }
 
   if (!response || !response.ok) {
+    if (scrolled) {
+      window.scrollTo({ left: savedScrollX, top: savedScrollY, behavior: 'instant' });
+    }
     throw new Error(response?.error ?? 'Не удалось захватить скриншот вкладки.');
   }
 
@@ -1084,6 +1091,11 @@ async function captureQuestionScreenshot(
 
   const croppedDataUrl = canvas.toDataURL('image/png');
   const base64 = croppedDataUrl.replace(/^data:image\/png;base64,/, '');
+
+  // Возвращаем пользователю его позицию, если скролдили ради захвата.
+  if (scrolled) {
+    window.scrollTo({ left: savedScrollX, top: savedScrollY, behavior: 'instant' });
+  }
 
   return {
     url: 'screenshot://question',
@@ -2510,8 +2522,12 @@ function mountWidgetHost(
         if (!autoAskEnabled || !isProviderConfigured(settings)) {
           return;
         }
+        // Скриншот-режим завязан на изображения: если у активного провайдера
+        // они выключены, падаем в обычный текстовый автозапрос.
+        const useScreenshot =
+          autoAskScreenshot && getEffectiveIncludeImages(settings);
         await runAsk(
-          autoAskScreenshot
+          useScreenshot
             ? { withScreenshot: true, forceImages: true, keepScroll: true }
             : undefined,
         );
