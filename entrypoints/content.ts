@@ -10,6 +10,8 @@ import {
   setStealthMode,
   setWidgetsHidden,
   triggerWidgetAsk,
+  cycleRecentModel,
+  noteCurrentModel,
 } from '../src/moodle/widget';
 import {
   loadSettings,
@@ -65,6 +67,7 @@ export default defineContentScript({
         setStealthMode(Boolean(settings.stealthMode));
         setAutoAsk(Boolean(settings.autoAsk));
         setAutoAskScreenshot(Boolean(settings.screenshotAsk));
+        noteCurrentModel(settings);
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме
@@ -149,6 +152,30 @@ export default defineContentScript({
         void saveSettings({ stealthMode: next });
         return;
       }
+      // Alt+A — как алт-таб: следующая из последних использованных моделей
+      // (если их меньше двух — цикл по всем четырём пресетам).
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.code === 'KeyA'
+      ) {
+        if (event.repeat) return;
+        const targetEl = event.target as HTMLElement | null;
+        const tag = targetEl?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          targetEl?.isContentEditable
+        ) {
+          return;
+        }
+        event.preventDefault();
+        cycleRecentModel();
+        return;
+      }
       // Alt+1 / Alt+2 / Alt+3 — «Спросить ИИ», «Спросить скриншотом» и «Глубже (HIGH)»
       // без мыши; работают и при скрытых виджетах (Alt+E), и в стелс-режиме.
       if (
@@ -199,6 +226,9 @@ export default defineContentScript({
         setStealthMode(Boolean(next?.stealthMode));
         setAutoAsk(Boolean(next?.autoAsk));
         setAutoAskScreenshot(Boolean(next?.screenshotAsk));
+        // MRU для Alt+A: любое изменение настроек (попап, дропдаун, Alt+A)
+        // обновляет список последних использованных моделей.
+        void loadSettings().then(noteCurrentModel);
       }
     };
 

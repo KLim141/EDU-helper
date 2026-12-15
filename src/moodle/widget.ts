@@ -77,6 +77,57 @@ function setProviderModel(
   }
 }
 
+// Последние использованные модели для Alt+A (как алт-таб): свежая — первая.
+const recentModels: Array<{ provider: ProviderId; model: string }> = [];
+let lastNotedModel: { provider: ProviderId; model: string } | null = null;
+
+/** Записать использование модели (без дублей, максимум 8 записей). */
+export function noteModelUse(provider: ProviderId, model: string): void {
+  const idx = recentModels.findIndex(
+    (m) => m.provider === provider && m.model === model,
+  );
+  if (idx >= 0) recentModels.splice(idx, 1);
+  recentModels.unshift({ provider, model });
+  if (recentModels.length > 8) recentModels.length = 8;
+}
+
+/** Отметить текущую модель настроек (для MRU-цикла Alt+A). */
+export function noteCurrentModel(settings: ExtensionSettings): void {
+  const cur = { provider: settings.provider, model: getProviderModel(settings) };
+  if (
+    lastNotedModel &&
+    lastNotedModel.provider === cur.provider &&
+    lastNotedModel.model === cur.model
+  ) {
+    return;
+  }
+  lastNotedModel = cur;
+  noteModelUse(cur.provider, cur.model);
+}
+
+/** Alt+A: следующая модель из недавних; если недавних меньше двух — цикл по всем пресетам. */
+export function cycleRecentModel(): void {
+  void (async () => {
+    const current = await loadSettings();
+    const cur = {
+      provider: current.provider,
+      model: getProviderModel(current),
+    };
+    const list =
+      recentModels.length >= 2
+        ? recentModels
+        : MODEL_PRESETS.map((p) => ({ provider: p.provider, model: p.model }));
+    const idx = list.findIndex(
+      (m) => m.provider === cur.provider && m.model === cur.model,
+    );
+    const next = list[(idx + 1) % list.length];
+    if (!next) return;
+    const updated = setProviderModel(current, next.provider, next.model);
+    cachedSettings = updated;
+    await saveSettings(updated);
+  })();
+}
+
 const WIDGET_STYLES = `
 :host {
   all: initial;
