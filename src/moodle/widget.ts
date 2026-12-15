@@ -192,10 +192,7 @@ const WIDGET_STYLES = `
 }
 
 .eh-model-menu {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 2px;
+  position: fixed;
   z-index: 10;
   display: flex;
   flex-direction: column;
@@ -203,6 +200,11 @@ const WIDGET_STYLES = `
   background: #ffffff;
   border: 1px solid #d1d5db;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+/* display:flex перебивает UA-правило [hidden] — явное правило скрытия. */
+.eh-model-menu[hidden] {
+  display: none;
 }
 
 .eh-model-menu-item {
@@ -1857,15 +1859,28 @@ function mountWidgetHost(
     document.removeEventListener('keydown', onEscKey, true);
   };
   const onDocClick = (event: MouseEvent): void => {
+    // Виджет мог размонтироваться при открытом меню — самоснятие слушателей.
+    if (!metaModelWrap.isConnected) {
+      closeModelMenu();
+      return;
+    }
     if (!metaModelWrap.contains(event.target as Node)) closeModelMenu();
   };
   const onEscKey = (event: KeyboardEvent): void => {
+    if (!metaModelWrap.isConnected) {
+      closeModelMenu();
+      return;
+    }
     if (event.key === 'Escape') closeModelMenu();
   };
 
   modelMenuBtn.addEventListener('click', (event) => {
     event.stopPropagation();
     if (modelMenu.hidden) {
+      // fixed + координаты: меню не режется overflow:hidden у карточки.
+      const rect = metaModelWrap.getBoundingClientRect();
+      modelMenu.style.top = `${rect.bottom + 2}px`;
+      modelMenu.style.left = `${rect.left}px`;
       modelMenu.hidden = false;
       document.addEventListener('click', onDocClick, true);
       document.addEventListener('keydown', onEscKey, true);
