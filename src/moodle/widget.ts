@@ -1942,6 +1942,9 @@ function mountWidgetHost(
     modelChip.className = 'eh-meta-chip';
     modelChip.textContent = modelLabel;
     modelChip.title = `Текущая модель: ${modelLabel}`;
+    // replaceChildren() убирает обёртку из тулбара, но её дети остаются
+    // внутри неё — без удаления старого чипа они накапливались бы.
+    metaModelWrap.querySelector('.eh-meta-chip')?.remove();
     metaModelWrap.insertBefore(modelChip, modelMenuBtn);
     toolbarMeta.appendChild(metaModelWrap);
   };
