@@ -62,7 +62,9 @@ export function cycleModelPreset(reverse = false): void {
     try {
       const current = await loadSettings();
       // Ненастроенные провайдеры пропускаем, пока есть хоть один настроенный.
-      const configured = MODEL_PRESETS.filter((p) => isProviderConfigured(current));
+      const configured = MODEL_PRESETS.filter((p) =>
+        isProviderConfigured(current, p.provider),
+      );
       const list = configured.length > 0 ? configured : MODEL_PRESETS;
       const idx = list.findIndex((p) => p.provider === current.provider);
       const next =
@@ -1122,8 +1124,11 @@ const AUTO_ASK_SETTLE_MS = 60;
 const AUTO_ASK_POLL_MS = 50;
 const AUTO_ASK_MAX_WAIT_MS = 3000;
 
-function isProviderConfigured(settings: ExtensionSettings): boolean {
-  switch (settings.provider) {
+function isProviderConfigured(
+  settings: ExtensionSettings,
+  provider: ProviderId = settings.provider,
+): boolean {
+  switch (provider) {
     case 'gemini':
       return settings.geminiApiKey.trim().length > 0;
     case 'claude':

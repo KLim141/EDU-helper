@@ -247,6 +247,7 @@ async function initPopup(): Promise<void> {
       providerIncludeImages[provider] ?? fallbackIncludeImages;
     syncHistoryEnabled();
     syncRotationVisibility();
+    syncScreenshotAskEnabled();
   };
 
   // При продолжении сессии окно истории не нужно: история уже в сессии.
@@ -393,7 +394,6 @@ async function initPopup(): Promise<void> {
     autoAskCheckbox.checked = settings.autoAsk ?? false;
     screenshotAskCheckbox.checked = settings.screenshotAsk ?? false;
     syncScreenshotAskVisibility();
-    syncScreenshotAskEnabled();
     fallbackIncludeImages = settings.includeImages ?? DEFAULT_SETTINGS.includeImages;
     providerIncludeImages = { ...(settings.providerIncludeImages ?? {}) };
     includeImagesCheckbox.checked = getEffectiveIncludeImages(
@@ -435,6 +435,11 @@ async function initPopup(): Promise<void> {
     const value = providerSelect.value;
     if (isProviderId(value)) {
       providerIncludeImages[value] = includeImagesCheckbox.checked;
+    }
+    // Без изображений скриншот-режим выключен — сбрасываем и гасим галочку,
+    // чтобы в хранилище не оставалось «призрачного» true.
+    if (!includeImagesCheckbox.checked) {
+      screenshotAskCheckbox.checked = false;
     }
     syncScreenshotAskEnabled();
   });
