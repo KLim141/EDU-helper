@@ -10,16 +10,13 @@ import {
   setStealthMode,
   setWidgetsHidden,
   triggerWidgetAsk,
-  cycleRecentModel,
-  noteCurrentModel,
-  seedRecentModels,
+  cycleModelPreset,
 } from '../src/moodle/widget';
 import {
   loadSettings,
   loadWidgetsHidden,
   saveSettings,
   saveWidgetsHidden,
-  loadRecentModels,
   SETTINGS_STORAGE_KEY,
   WIDGETS_HIDDEN_STORAGE_KEY,
 } from '../src/shared/storage';
@@ -69,14 +66,6 @@ export default defineContentScript({
         setStealthMode(Boolean(settings.stealthMode));
         setAutoAsk(Boolean(settings.autoAsk));
         setAutoAskScreenshot(Boolean(settings.screenshotAsk));
-        void loadRecentModels()
-          .then((list) => {
-            seedRecentModels(list);
-            noteCurrentModel(settings);
-          })
-          .catch(() => {
-            // storage недоступен — MRU останется пустым, цикл по пресетам.
-          });
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме
@@ -161,8 +150,7 @@ export default defineContentScript({
         void saveSettings({ stealthMode: next });
         return;
       }
-      // Alt+A — как алт-таб: следующая из последних использованных моделей
-      // (если их меньше двух — цикл по всем четырём пресетам).
+      // Alt+A — цикл по четырём пресетам моделей по кругу.
       if (
         event.altKey &&
         !event.ctrlKey &&
@@ -182,7 +170,7 @@ export default defineContentScript({
           return;
         }
         event.preventDefault();
-        cycleRecentModel();
+        cycleModelPreset();
         return;
       }
       // Alt+1 / Alt+2 / Alt+3 — «Спросить ИИ», «Спросить скриншотом» и «Глубже (HIGH)»
@@ -235,9 +223,6 @@ export default defineContentScript({
         setStealthMode(Boolean(next?.stealthMode));
         setAutoAsk(Boolean(next?.autoAsk));
         setAutoAskScreenshot(Boolean(next?.screenshotAsk));
-        // MRU для Alt+A: любое изменение настроек (попап, дропдаун, Alt+A)
-        // обновляет список последних использованных моделей.
-        void loadSettings().then(noteCurrentModel).catch(() => undefined);
       }
     };
 

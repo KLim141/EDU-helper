@@ -1,6 +1,6 @@
 import { buildQuestionPrompt } from '../shared/prompt';
 import { STANKIN_LOGO_DATA_URL } from '../shared/stankinLogo';
-import { loadSettings, saveSettings, loadRecentModels, saveRecentModels } from '../shared/storage';
+import { loadSettings, saveSettings } from '../shared/storage';
 import { lastTraceLine } from '../shared/trace';
 import {
   getEffectiveIncludeImages,
@@ -77,51 +77,11 @@ function setProviderModel(
   }
 }
 
-// Последние использованные модели для Alt+A (как алт-таб): свежая — первая.
-// Список персистится в storage, чтобы переживать переходы между страницами.
-const recentModels: Array<{ provider: ProviderId; model: string }> = [];
-let lastNotedModel: { provider: ProviderId; model: string } | null = null;
-
-/** Восстановить список недавних моделей из хранилища при загрузке страницы. */
-export function seedRecentModels(list: Array<{ provider: string; model: string }>): void {
-  recentModels.length = 0;
-  for (const entry of list) {
-    if (recentModels.length >= 8) break;
-    // Мусор в хранилище не допускаем: провайдер должен быть известным
-    // (hasOwn, чтобы прототипные ключи вроде toString не прошли).
-    if (!Object.hasOwn(PROVIDER_LABELS, entry.provider)) continue;
-    recentModels.push({ provider: entry.provider as ProviderId, model: entry.model });
-  }
-}
-
-/** Записать использование модели (без дублей, максимум 8 записей). */
-export function noteModelUse(provider: ProviderId, model: string): void {
-  const idx = recentModels.findIndex(
-    (m) => m.provider === provider && m.model === model,
-  );
-  if (idx >= 0) recentModels.splice(idx, 1);
-  recentModels.unshift({ provider, model });
-  if (recentModels.length > 8) recentModels.length = 8;
-  void saveRecentModels(recentModels.map((m) => ({ ...m })));
-}
-
-/** Отметить текущую модель настроек (для MRU-цикла Alt+A). */
-export function noteCurrentModel(settings: ExtensionSettings): void {
-  const cur = { provider: settings.provider, model: getProviderModel(settings) };
-  if (
-    lastNotedModel &&
-    lastNotedModel.provider === cur.provider &&
-    lastNotedModel.model === cur.model
-  ) {
-    return;
-  }
-  lastNotedModel = cur;
-  noteModelUse(cur.provider, cur.model);
-}
-
-/** Alt+A: следующая модель из недавних; если недавних меньше двух — цикл по всем пресетам. */
+// Цикл моделей для Alt+A: перебирает четыре пресета по кругу.
 let cycleBusy = false;
-export function cycleRecentModel(): void {
+
+/** Alt+A: следующая модель из четырёх пресетов по кругу. */
+export function cycleModelPreset(): void {
   if (cycleBusy) return;
   cycleBusy = true;
   void (async () => {
@@ -131,14 +91,11 @@ export function cycleRecentModel(): void {
         provider: current.provider,
         model: getProviderModel(current),
       };
-      const list =
-        recentModels.length >= 2
-          ? recentModels
-          : MODEL_PRESETS.map((p) => ({ provider: p.provider, model: p.model }));
-      const idx = list.findIndex(
-        (m) => m.provider === cur.provider && m.model === cur.model,
+      const idx = MODEL_PRESETS.findIndex(
+        (p) => p.provider === cur.provider && p.model === cur.model,
       );
-      const next = list[(idx + 1) % list.length];
+      // Кастомная модель (idx=-1) — цикл стартует с первого пресета.
+      const next = MODEL_PRESETS[(idx + 1) % MODEL_PRESETS.length];
       if (!next) return;
       const updated = setProviderModel(current, next.provider, next.model);
       await saveSettings(updated);
