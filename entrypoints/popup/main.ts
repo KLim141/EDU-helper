@@ -142,6 +142,9 @@ async function initPopup(): Promise<void> {
   const appearanceSection = getElement<HTMLElement>('appearance-section');
 
   const autoAskCheckbox = getElement<HTMLInputElement>('auto-ask');
+  const screenshotAskCheckbox = getElement<HTMLInputElement>('screenshot-ask');
+  const screenshotAskRow = getElement<HTMLElement>('screenshot-ask-row');
+  const screenshotAskHint = getElement<HTMLElement>('screenshot-ask-hint');
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const stealthCheckbox = getElement<HTMLInputElement>('stealth-mode');
   const stealthDotDurationSelect =
@@ -267,6 +270,15 @@ async function initPopup(): Promise<void> {
     stealthDotDurationField.hidden = !stealthCheckbox.checked;
   };
 
+  // «Автовопрос скриншотом» доступен только при включённом автозапросе.
+  const syncScreenshotAskVisibility = (): void => {
+    const show = autoAskCheckbox.checked;
+    screenshotAskRow.hidden = !show;
+    screenshotAskHint.hidden = !show;
+  };
+
+  autoAskCheckbox.addEventListener('change', syncScreenshotAskVisibility);
+
   stealthCheckbox.addEventListener('change', syncStealthDotDurationVisibility);
 
   keepSessionCheckbox.addEventListener('change', () => {
@@ -369,6 +381,8 @@ async function initPopup(): Promise<void> {
     syncLogoPreview();
 
     autoAskCheckbox.checked = settings.autoAsk ?? false;
+    screenshotAskCheckbox.checked = settings.screenshotAsk ?? false;
+    syncScreenshotAskVisibility();
     fallbackIncludeImages = settings.includeImages ?? DEFAULT_SETTINGS.includeImages;
     providerIncludeImages = { ...(settings.providerIncludeImages ?? {}) };
     includeImagesCheckbox.checked = getEffectiveIncludeImages(
@@ -701,6 +715,9 @@ async function initPopup(): Promise<void> {
       includeImages: fallbackIncludeImages,
       providerIncludeImages: nextProviderIncludeImages,
       autoAsk: autoAskCheckbox.checked,
+      screenshotAsk: autoAskCheckbox.checked
+        ? screenshotAskCheckbox.checked
+        : false,
       widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
       showWidgetLogo: showWidgetLogoCheckbox.checked,
       customLogoDataUrl,

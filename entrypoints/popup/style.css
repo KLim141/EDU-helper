@@ -350,6 +350,12 @@ textarea {
   user-select: none;
 }
 
+/* .checkbox-row задает display: flex, который перебивает UA-правило для
+   [hidden] — явное правило, иначе скрытие строки не работает. */
+.checkbox-row[hidden] {
+  display: none;
+}
+
 .checkbox-row input[type='checkbox'] {
   margin: 2px 0 0;
   width: 14px;

@@ -6,6 +6,7 @@ import {
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
   setAutoAsk,
+  setAutoAskScreenshot,
   setStealthMode,
   setWidgetsHidden,
   triggerWidgetAsk,
@@ -63,6 +64,7 @@ export default defineContentScript({
       .then((settings) => {
         setStealthMode(Boolean(settings.stealthMode));
         setAutoAsk(Boolean(settings.autoAsk));
+        setAutoAskScreenshot(Boolean(settings.screenshotAsk));
       })
       .catch(() => {
         // storage недоступен — остаёмся в обычном режиме
@@ -192,10 +194,11 @@ export default defineContentScript({
       if (changes[SETTINGS_STORAGE_KEY]) {
         refreshWidgetsToolbarMeta();
         const next = changes[SETTINGS_STORAGE_KEY].newValue as
-          | { stealthMode?: boolean; autoAsk?: boolean }
+          | { stealthMode?: boolean; autoAsk?: boolean; screenshotAsk?: boolean }
           | undefined;
         setStealthMode(Boolean(next?.stealthMode));
         setAutoAsk(Boolean(next?.autoAsk));
+        setAutoAskScreenshot(Boolean(next?.screenshotAsk));
       }
     };
 

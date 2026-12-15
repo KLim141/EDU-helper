@@ -977,6 +977,9 @@ let stealthMode = false;
 const dotRemovalTimers = new Map<HTMLElement, number>();
 // Автозапрос ИИ при заходе на страницу с вопросами (очередь по одному вопросу).
 let autoAskEnabled = false;
+// Автозапрос в режиме скриншота: каждый вопрос очереди отправляется
+// скриншотом блока задания (как кнопка «Спросить скриншотом»).
+let autoAskScreenshot = false;
 let autoAskQueueRunning = false;
 let autoAskDrainTimer: number | undefined;
 const autoAskQueue: Array<{
@@ -1141,6 +1144,11 @@ export function setAutoAsk(value: boolean): void {
       entry.scheduleAutoAsk();
     }
   }
+}
+
+/** Режим автозапроса скриншотом — применяется к новым вопросам очереди. */
+export function setAutoAskScreenshot(value: boolean): void {
+  autoAskScreenshot = value;
 }
 
 interface WidgetTrigger {
@@ -1881,6 +1889,8 @@ function mountWidgetHost(
   const runAsk = async (options?: {
     thinkingLevelOverride?: ThinkingLevel;
     withScreenshot?: boolean;
+    /** Игнорировать выключенные изображения в настройках (режим скриншота). */
+    forceImages?: boolean;
   }): Promise<void> => {
     if (isLoading) return;
 
@@ -1909,7 +1919,11 @@ function mountWidgetHost(
       cachedSettings = settings;
       updateToolbarMeta(settings);
 
-      if (isScreenshot && !getEffectiveIncludeImages(settings)) {
+      if (
+        isScreenshot &&
+        !getEffectiveIncludeImages(settings) &&
+        !options?.forceImages
+      ) {
         stopTracePoll();
         if (lastSuccess) {
           renderSuccessState(
@@ -2225,7 +2239,9 @@ function mountWidgetHost(
         if (!autoAskEnabled || !isProviderConfigured(settings)) {
           return;
         }
-        await runAsk();
+        await runAsk(
+          autoAskScreenshot ? { withScreenshot: true, forceImages: true } : undefined,
+        );
       },
     });
     scheduleAutoAskDrain();
