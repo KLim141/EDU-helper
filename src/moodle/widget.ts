@@ -193,7 +193,7 @@ const WIDGET_STYLES = `
 
 .eh-model-menu {
   position: fixed;
-  z-index: 10;
+  z-index: 999999;
   display: flex;
   flex-direction: column;
   min-width: 140px;
@@ -1857,6 +1857,11 @@ function mountWidgetHost(
     modelMenu.hidden = true;
     document.removeEventListener('click', onDocClick, true);
     document.removeEventListener('keydown', onEscKey, true);
+    window.removeEventListener('scroll', onScrollClose, true);
+  };
+  // При скролле меню остаётся на месте и «уезжает» от кнопки — закрываем.
+  const onScrollClose = (): void => {
+    closeModelMenu();
   };
   const onDocClick = (event: MouseEvent): void => {
     // Виджет мог размонтироваться при открытом меню — самоснятие слушателей.
@@ -1884,6 +1889,7 @@ function mountWidgetHost(
       modelMenu.hidden = false;
       document.addEventListener('click', onDocClick, true);
       document.addEventListener('keydown', onEscKey, true);
+      window.addEventListener('scroll', onScrollClose, true);
     } else {
       closeModelMenu();
     }
