@@ -283,9 +283,14 @@ async function initPopup(): Promise<void> {
     }
   };
 
-  // Без изображений скриншот-режим бессмысленен — гасим галочку.
+  // Без изображений скриншот-режим бессмысленен — гасим галочку и сбрасываем
+  // её значение, чтобы «призрак» из хранилища не всплывал позже.
   const syncScreenshotAskEnabled = (): void => {
-    screenshotAskCheckbox.disabled = !includeImagesCheckbox.checked;
+    const off = !includeImagesCheckbox.checked;
+    screenshotAskCheckbox.disabled = off;
+    if (off) {
+      screenshotAskCheckbox.checked = false;
+    }
   };
 
   autoAskCheckbox.addEventListener('change', syncScreenshotAskVisibility);
@@ -427,7 +432,6 @@ async function initPopup(): Promise<void> {
     const value = providerSelect.value;
     if (isProviderId(value)) {
       syncProviderVisibility(value);
-      syncScreenshotAskEnabled();
     }
   });
 
@@ -438,9 +442,6 @@ async function initPopup(): Promise<void> {
     }
     // Без изображений скриншот-режим выключен — сбрасываем и гасим галочку,
     // чтобы в хранилище не оставалось «призрачного» true.
-    if (!includeImagesCheckbox.checked) {
-      screenshotAskCheckbox.checked = false;
-    }
     syncScreenshotAskEnabled();
   });
 
