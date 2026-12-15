@@ -190,6 +190,11 @@ const WIDGET_STYLES = `
   color: #334155;
 }
 
+.eh-model-select:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .eh-btn {
   display: inline-flex;
   align-items: center;
@@ -1787,6 +1792,11 @@ function mountWidgetHost(
         cachedSettings = next;
         await saveSettings(next);
         updateToolbarMeta(next);
+      } catch {
+        // Сохранение не удалось — пересинхронизируем дропдаун с реальными
+        // настройками, чтобы не показывать неприменённый пресет.
+        const fresh = await loadSettings().catch(() => null);
+        if (fresh) updateToolbarMeta(fresh);
       } finally {
         modelPresetSelect.disabled = false;
       }
