@@ -142,6 +142,9 @@ async function initPopup(): Promise<void> {
   const appearanceSection = getElement<HTMLElement>('appearance-section');
 
   const autoAskCheckbox = getElement<HTMLInputElement>('auto-ask');
+  const screenshotAskCheckbox = getElement<HTMLInputElement>('screenshot-ask');
+  const screenshotAskRow = getElement<HTMLElement>('screenshot-ask-row');
+  const screenshotAskHint = getElement<HTMLElement>('screenshot-ask-hint');
   const includeImagesCheckbox = getElement<HTMLInputElement>('include-images');
   const stealthCheckbox = getElement<HTMLInputElement>('stealth-mode');
   const stealthDotDurationSelect =
@@ -244,6 +247,7 @@ async function initPopup(): Promise<void> {
       providerIncludeImages[provider] ?? fallbackIncludeImages;
     syncHistoryEnabled();
     syncRotationVisibility();
+    syncScreenshotAskEnabled();
   };
 
   // При продолжении сессии окно истории не нужно: история уже в сессии.
@@ -266,6 +270,30 @@ async function initPopup(): Promise<void> {
   const syncStealthDotDurationVisibility = (): void => {
     stealthDotDurationField.hidden = !stealthCheckbox.checked;
   };
+
+  // «Автозапрос скриншотом» доступен только при включённом автозапросе.
+  // При скрытии галочка сбрасывается, чтобы старое значение не всплывало
+  // при повторном включении автозапроса (в хранилище и так пишется false).
+  const syncScreenshotAskVisibility = (): void => {
+    const show = autoAskCheckbox.checked;
+    screenshotAskRow.hidden = !show;
+    screenshotAskHint.hidden = !show;
+    if (!show) {
+      screenshotAskCheckbox.checked = false;
+    }
+  };
+
+  // Без изображений скриншот-режим бессмысленен — гасим галочку и сбрасываем
+  // её значение, чтобы «призрак» из хранилища не всплывал позже.
+  const syncScreenshotAskEnabled = (): void => {
+    const off = !includeImagesCheckbox.checked;
+    screenshotAskCheckbox.disabled = off;
+    if (off) {
+      screenshotAskCheckbox.checked = false;
+    }
+  };
+
+  autoAskCheckbox.addEventListener('change', syncScreenshotAskVisibility);
 
   stealthCheckbox.addEventListener('change', syncStealthDotDurationVisibility);
 
@@ -369,6 +397,8 @@ async function initPopup(): Promise<void> {
     syncLogoPreview();
 
     autoAskCheckbox.checked = settings.autoAsk ?? false;
+    screenshotAskCheckbox.checked = settings.screenshotAsk ?? false;
+    syncScreenshotAskVisibility();
     fallbackIncludeImages = settings.includeImages ?? DEFAULT_SETTINGS.includeImages;
     providerIncludeImages = { ...(settings.providerIncludeImages ?? {}) };
     includeImagesCheckbox.checked = getEffectiveIncludeImages(
@@ -410,6 +440,9 @@ async function initPopup(): Promise<void> {
     if (isProviderId(value)) {
       providerIncludeImages[value] = includeImagesCheckbox.checked;
     }
+    // Без изображений скриншот-режим выключен — сбрасываем и гасим галочку,
+    // чтобы в хранилище не оставалось «призрачного» true.
+    syncScreenshotAskEnabled();
   });
 
   openaiBaseUrlInput.addEventListener('input', syncActivePreset);
@@ -701,6 +734,9 @@ async function initPopup(): Promise<void> {
       includeImages: fallbackIncludeImages,
       providerIncludeImages: nextProviderIncludeImages,
       autoAsk: autoAskCheckbox.checked,
+      screenshotAsk: autoAskCheckbox.checked
+        ? screenshotAskCheckbox.checked
+        : false,
       widgetTheme: parseWidgetTheme(widgetThemeSelect.value),
       showWidgetLogo: showWidgetLogoCheckbox.checked,
       customLogoDataUrl,

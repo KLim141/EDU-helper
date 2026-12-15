@@ -1,6 +1,6 @@
 import { buildQuestionPrompt } from '../shared/prompt';
 import { STANKIN_LOGO_DATA_URL } from '../shared/stankinLogo';
-import { loadSettings } from '../shared/storage';
+import { loadSettings, saveSettings } from '../shared/storage';
 import { lastTraceLine } from '../shared/trace';
 import {
   getEffectiveIncludeImages,
@@ -25,6 +25,69 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
 };
+
+// Пресеты для дропдауна у плашки модели: выбор слова-провайдера переключает
+// только провайдера; модель каждого провайдера остаётся пользовательской.
+const MODEL_PRESETS: ReadonlyArray<{
+  provider: ProviderId;
+  word: string;
+}> = [
+  { provider: 'gemini', word: 'gemini' },
+  { provider: 'openai-compat', word: 'openai-compatible' },
+  { provider: 'claude', word: 'claude' },
+  { provider: 'opencode', word: 'opencode' },
+];
+
+// Цикл провайдеров для Alt+A: перебирает пресеты по кругу.
+let cycleBusy = false;
+
+/** Есть ли у провайдера API-ключ (токен) — фильтр цикла Alt+A. */
+function hasProviderApiKey(
+  settings: ExtensionSettings,
+  provider: ProviderId,
+): boolean {
+  switch (provider) {
+    case 'gemini':
+      return settings.geminiApiKey.trim().length > 0;
+    case 'claude':
+      return settings.claudeApiKey.trim().length > 0;
+    case 'openai-compat':
+      return settings.openaiApiKey.trim().length > 0;
+    case 'opencode':
+      return settings.opencodeToken.trim().length > 0;
+  }
+}
+
+/** Alt+A: следующий провайдер из пресетов по кругу; reverse — обратно. */
+export function cycleModelPreset(reverse = false): void {
+  if (cycleBusy) return;
+  cycleBusy = true;
+  void (async () => {
+    try {
+      const current = await loadSettings();
+      // Цикл только по провайдерам с API-ключом; если ни у кого нет — по всем.
+      const configured = MODEL_PRESETS.filter((p) =>
+        hasProviderApiKey(current, p.provider),
+      );
+      const list = configured.length > 0 ? configured : MODEL_PRESETS;
+      const idx = list.findIndex((p) => p.provider === current.provider);
+      const next =
+        idx < 0
+          ? reverse
+            ? list[list.length - 1]
+            : list[0]
+          : list[(idx + (reverse ? -1 : 1) + list.length) % list.length];
+      if (!next || next.provider === current.provider) return;
+      // Меняем только провайдера — модель провайдера остаётся пользовательской.
+      const updated = { ...current, provider: next.provider };
+      await saveSettings(updated);
+    } catch (err) {
+      console.warn('EDU-helper: не удалось переключить провайдера.', err);
+    } finally {
+      cycleBusy = false;
+    }
+  })();
+}
 
 const WIDGET_STYLES = `
 :host {
@@ -109,6 +172,66 @@ const WIDGET_STYLES = `
   border-color: #b7d5b0;
   background: #f3f8f1;
   color: #3b6b31;
+}
+
+/* Квадратик-кнопка справа от плашки модели и её дропдаун провайдеров. */
+.eh-meta-model-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.eh-model-toggle {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d1d5db;
+  border-radius: 0;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.eh-model-toggle:hover {
+  border-color: #94a3b8;
+  color: #334155;
+}
+
+.eh-model-menu {
+  position: fixed;
+  z-index: 999999;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+/* display:flex перебивает UA-правило [hidden] — явное правило скрытия. */
+.eh-model-menu[hidden] {
+  display: none;
+}
+
+.eh-model-menu-item {
+  padding: 4px 10px;
+  border: 0;
+  background: #ffffff;
+  color: #334155;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.eh-model-menu-item:hover {
+  background: #f1f5f9;
 }
 
 .eh-btn {
@@ -565,6 +688,13 @@ const WIDGET_STYLES = `
   color: var(--eh-page-color, inherit);
 }
 
+.eh-blend .eh-model-toggle {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--eh-page-color, #333333) 22%, transparent);
+  color: var(--eh-page-color, inherit);
+  opacity: 0.8;
+}
+
 .eh-blend .eh-result {
   border-top: 1px solid color-mix(in srgb, var(--eh-page-color, #333333) 18%, transparent);
   background: transparent;
@@ -868,11 +998,33 @@ function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
 async function captureQuestionScreenshot(
   queEl: HTMLElement,
   host: HTMLElement,
+  scroll = true,
 ): Promise<ExtractedImage> {
   const captureTarget =
     (queEl.querySelector('.formulation') as HTMLElement | null) ?? queEl;
 
-  captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+  // captureVisibleTab снимает только видимую область вкладки, поэтому блок
+  // должен быть в кадре. В ручном режиме скроллим всегда; в автозапросе
+  // (keepScroll) — только если блок не целиком во вьюпорте, а позицию
+  // пользователя восстанавливаем после захвата.
+  const savedScrollX = window.scrollX;
+  const savedScrollY = window.scrollY;
+  let scrolled = false;
+  if (scroll) {
+    captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+    scrolled = true;
+  } else {
+    const r = captureTarget.getBoundingClientRect();
+    const inView =
+      r.top >= 0 &&
+      r.bottom <= window.innerHeight &&
+      r.left >= 0 &&
+      r.right <= window.innerWidth;
+    if (!inView) {
+      captureTarget.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+      scrolled = true;
+    }
+  }
 
   const hostsToHide = new Set<HTMLElement>([host]);
   for (const entry of hostEntries) {
@@ -888,61 +1040,76 @@ async function captureQuestionScreenshot(
     el.style.visibility = 'hidden';
   }
 
-  let response: CaptureTabResponse | undefined;
+  // Внешний finally возвращает скролл на любом пути выхода (успех или
+  // исключение: таймаут фонового сервиса, ошибка декодирования, нет canvas).
   try {
-    // Wait two frames so the browser repaints without our widgets visible
-    await waitAnimationFrame();
-    await waitAnimationFrame();
+    let response: CaptureTabResponse | undefined;
+    try {
+      // Wait two frames so the browser repaints without our widgets visible
+      await waitAnimationFrame();
+      await waitAnimationFrame();
 
-    const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
-    response = await sendWithTimeout<CaptureTabResponse | undefined>(msg);
+      const msg: CaptureTabMessage = { type: 'CAPTURE_TAB' };
+      response = await sendWithTimeout<CaptureTabResponse | undefined>(msg);
+    } finally {
+      for (const { el, visibility } of prevVisibilities) {
+        el.style.visibility = visibility;
+      }
+    }
+
+    if (!response || !response.ok) {
+      throw new Error(
+        response?.error ?? 'Не удалось захватить скриншот вкладки.',
+      );
+    }
+
+    const rect = captureTarget.getBoundingClientRect();
+    const fullImg = await loadImageFromDataUrl(response.dataUrl);
+    const scaleX = fullImg.naturalWidth / Math.max(1, window.innerWidth);
+    const scaleY = fullImg.naturalHeight / Math.max(1, window.innerHeight);
+
+    const sx = Math.max(0, Math.floor(rect.left * scaleX));
+    const sy = Math.max(0, Math.floor(rect.top * scaleY));
+    const sw = Math.min(
+      fullImg.naturalWidth - sx,
+      Math.max(1, Math.ceil(rect.width * scaleX)),
+    );
+    const sh = Math.min(
+      fullImg.naturalHeight - sy,
+      Math.max(1, Math.ceil(rect.height * scaleY)),
+    );
+
+    const maxOutWidth = 1400;
+    const outScale = sw > maxOutWidth ? maxOutWidth / sw : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * outScale));
+    canvas.height = Math.max(1, Math.round(sh * outScale));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D контекст недоступен.');
+    }
+    ctx.drawImage(fullImg, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+    const croppedDataUrl = canvas.toDataURL('image/png');
+    const base64 = croppedDataUrl.replace(/^data:image\/png;base64,/, '');
+
+    return {
+      url: 'screenshot://question',
+      alt: 'Скриншот блока вопроса',
+      mimeType: 'image/png',
+      base64,
+    };
   } finally {
-    for (const { el, visibility } of prevVisibilities) {
-      el.style.visibility = visibility;
+    // Возвращаем пользователю его позицию, если скролдили ради захвата.
+    if (scrolled) {
+      window.scrollTo({
+        left: savedScrollX,
+        top: savedScrollY,
+        behavior: 'instant',
+      });
     }
   }
-
-  if (!response || !response.ok) {
-    throw new Error(response?.error ?? 'Не удалось захватить скриншот вкладки.');
-  }
-
-  const rect = captureTarget.getBoundingClientRect();
-  const fullImg = await loadImageFromDataUrl(response.dataUrl);
-  const scaleX = fullImg.naturalWidth / Math.max(1, window.innerWidth);
-  const scaleY = fullImg.naturalHeight / Math.max(1, window.innerHeight);
-
-  const sx = Math.max(0, Math.floor(rect.left * scaleX));
-  const sy = Math.max(0, Math.floor(rect.top * scaleY));
-  const sw = Math.min(
-    fullImg.naturalWidth - sx,
-    Math.max(1, Math.ceil(rect.width * scaleX)),
-  );
-  const sh = Math.min(
-    fullImg.naturalHeight - sy,
-    Math.max(1, Math.ceil(rect.height * scaleY)),
-  );
-
-  const maxOutWidth = 1400;
-  const outScale = sw > maxOutWidth ? maxOutWidth / sw : 1;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(sw * outScale));
-  canvas.height = Math.max(1, Math.round(sh * outScale));
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas 2D контекст недоступен.');
-  }
-  ctx.drawImage(fullImg, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-
-  const croppedDataUrl = canvas.toDataURL('image/png');
-  const base64 = croppedDataUrl.replace(/^data:image\/png;base64,/, '');
-
-  return {
-    url: 'screenshot://question',
-    alt: 'Скриншот блока вопроса',
-    mimeType: 'image/png',
-    base64,
-  };
 }
 
 interface HostEntry {
@@ -977,6 +1144,9 @@ let stealthMode = false;
 const dotRemovalTimers = new Map<HTMLElement, number>();
 // Автозапрос ИИ при заходе на страницу с вопросами (очередь по одному вопросу).
 let autoAskEnabled = false;
+// Автозапрос в режиме скриншота: каждый вопрос очереди отправляется
+// скриншотом блока задания (как кнопка «Спросить скриншотом»).
+let autoAskScreenshot = false;
 let autoAskQueueRunning = false;
 let autoAskDrainTimer: number | undefined;
 const autoAskQueue: Array<{
@@ -990,8 +1160,11 @@ const AUTO_ASK_SETTLE_MS = 60;
 const AUTO_ASK_POLL_MS = 50;
 const AUTO_ASK_MAX_WAIT_MS = 3000;
 
-function isProviderConfigured(settings: ExtensionSettings): boolean {
-  switch (settings.provider) {
+function isProviderConfigured(
+  settings: ExtensionSettings,
+  provider: ProviderId = settings.provider,
+): boolean {
+  switch (provider) {
     case 'gemini':
       return settings.geminiApiKey.trim().length > 0;
     case 'claude':
@@ -1141,6 +1314,11 @@ export function setAutoAsk(value: boolean): void {
       entry.scheduleAutoAsk();
     }
   }
+}
+
+/** Режим автозапроса скриншотом — читается при выполнении каждого вопроса очереди. */
+export function setAutoAskScreenshot(value: boolean): void {
+  autoAskScreenshot = value;
 }
 
 interface WidgetTrigger {
@@ -1681,6 +1859,116 @@ function mountWidgetHost(
   toolbarMeta.className = 'eh-toolbar-meta';
   toolbar.appendChild(toolbarMeta);
 
+  // Квадратик справа от плашки модели: по клику — дропдаун из четырёх
+  // слов-провайдеров под плашкой; выбор переключает провайдера+модель.
+  const metaModelWrap = document.createElement('span');
+  metaModelWrap.className = 'eh-meta-model-wrap';
+
+  const modelMenuBtn = document.createElement('button');
+  modelMenuBtn.type = 'button';
+  modelMenuBtn.className = 'eh-model-toggle';
+  modelMenuBtn.textContent = '▾';
+  modelMenuBtn.title = 'Переключить провайдера/модель без входа в расширение';
+  modelMenuBtn.setAttribute('aria-label', 'Пресеты модели');
+
+  const modelMenu = document.createElement('span');
+  modelMenu.className = 'eh-model-menu';
+  modelMenu.hidden = true;
+  for (const preset of MODEL_PRESETS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'eh-model-menu-item';
+    item.textContent = preset.word;
+    item.dataset.provider = preset.provider;
+    modelMenu.appendChild(item);
+  }
+  metaModelWrap.append(modelMenuBtn, modelMenu);
+
+  let presetSwitchBusy = false;
+
+  const applyModelPreset = async (preset: (typeof MODEL_PRESETS)[number]): Promise<void> => {
+    if (presetSwitchBusy) return;
+    presetSwitchBusy = true;
+    try {
+      const current = await loadSettings();
+      // Меняем только провайдера — модель провайдера остаётся пользовательской.
+      const next = { ...current, provider: preset.provider };
+      cachedSettings = next;
+      await saveSettings(next);
+      updateToolbarMeta(next);
+    } catch {
+      // Сохранение не удалось — пересинхронизируем кэш и плашку с реальными
+      // настройками, чтобы не показывать неприменённый пресет.
+      const fresh = await loadSettings().catch((err) => {
+        console.warn('EDU-helper: не удалось перечитать настройки.', err);
+        return null;
+      });
+      if (fresh) {
+        cachedSettings = fresh;
+        updateToolbarMeta(fresh);
+      }
+    } finally {
+      presetSwitchBusy = false;
+    }
+  };
+
+  const closeModelMenu = (): void => {
+    if (modelMenu.hidden) return;
+    modelMenu.hidden = true;
+    document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('keydown', onEscKey, true);
+    window.removeEventListener('scroll', onScrollClose, true);
+  };
+  // При скролле меню остаётся на месте и «уезжает» от кнопки — закрываем.
+  const onScrollClose = (): void => {
+    closeModelMenu();
+  };
+  const onDocClick = (event: MouseEvent): void => {
+    // Виджет мог размонтироваться при открытом меню — самоснятие слушателей.
+    if (!metaModelWrap.isConnected) {
+      closeModelMenu();
+      return;
+    }
+    // В Shadow DOM event.target ретаргетится на хост, поэтому contains()
+    // не годится — берём composedPath.
+    if (!event.composedPath().includes(metaModelWrap)) closeModelMenu();
+  };
+  const onEscKey = (event: KeyboardEvent): void => {
+    if (!metaModelWrap.isConnected) {
+      closeModelMenu();
+      return;
+    }
+    if (event.key === 'Escape') closeModelMenu();
+  };
+
+  modelMenuBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (modelMenu.hidden) {
+      // fixed + координаты: меню не режется overflow:hidden у карточки.
+      const rect = metaModelWrap.getBoundingClientRect();
+      modelMenu.style.top = `${rect.bottom + 2}px`;
+      // Не даём меню вылезти за правый край окна.
+      modelMenu.style.left = `${Math.min(rect.left, window.innerWidth - 148)}px`;
+      modelMenu.hidden = false;
+      document.addEventListener('click', onDocClick, true);
+      document.addEventListener('keydown', onEscKey, true);
+      window.addEventListener('scroll', onScrollClose, true);
+    } else {
+      closeModelMenu();
+    }
+  });
+
+  modelMenu.addEventListener('click', (event) => {
+    const item = (event.target as HTMLElement).closest<HTMLButtonElement>(
+      '.eh-model-menu-item',
+    );
+    if (!item) return;
+    const preset = MODEL_PRESETS.find((p) => p.provider === item.dataset.provider);
+    if (!preset) return;
+    closeModelMenu();
+    void applyModelPreset(preset);
+  });
+
   const updateToolbarMeta = (settings: ExtensionSettings): void => {
     // Внешний вид: тема «В тон странице» + логотип (встроенный СТАНКИН или свой).
     const isBlend = settings.widgetTheme === 'blend';
@@ -1717,7 +2005,11 @@ function mountWidgetHost(
     modelChip.className = 'eh-meta-chip';
     modelChip.textContent = modelLabel;
     modelChip.title = `Текущая модель: ${modelLabel}`;
-    toolbarMeta.appendChild(modelChip);
+    // replaceChildren() убирает обёртку из тулбара, но её дети остаются
+    // внутри неё — без удаления старого чипа они накапливались бы.
+    metaModelWrap.querySelector('.eh-meta-chip')?.remove();
+    metaModelWrap.insertBefore(modelChip, modelMenuBtn);
+    toolbarMeta.appendChild(metaModelWrap);
   };
 
   hostEntries.push({
@@ -1881,6 +2173,10 @@ function mountWidgetHost(
   const runAsk = async (options?: {
     thinkingLevelOverride?: ThinkingLevel;
     withScreenshot?: boolean;
+    /** Игнорировать выключенные изображения в настройках (режим скриншота). */
+    forceImages?: boolean;
+    /** Не скроллить к вопросу (автозапрос не должен уводить скролл). */
+    keepScroll?: boolean;
   }): Promise<void> => {
     if (isLoading) return;
 
@@ -1909,7 +2205,11 @@ function mountWidgetHost(
       cachedSettings = settings;
       updateToolbarMeta(settings);
 
-      if (isScreenshot && !getEffectiveIncludeImages(settings)) {
+      if (
+        isScreenshot &&
+        !getEffectiveIncludeImages(settings) &&
+        !options?.forceImages
+      ) {
         stopTracePoll();
         if (lastSuccess) {
           renderSuccessState(
@@ -1938,7 +2238,11 @@ function mountWidgetHost(
       let promptText = buildQuestionPrompt(question);
 
       if (isScreenshot) {
-        const screenshotImg = await captureQuestionScreenshot(queEl, host);
+        const screenshotImg = await captureQuestionScreenshot(
+          queEl,
+          host,
+          !options?.keepScroll,
+        );
         if (activeRequestId !== requestId) return;
         question.images = [screenshotImg];
         promptText =
@@ -2225,7 +2529,15 @@ function mountWidgetHost(
         if (!autoAskEnabled || !isProviderConfigured(settings)) {
           return;
         }
-        await runAsk();
+        // Скриншот-режим завязан на изображения: если у активного провайдера
+        // они выключены, падаем в обычный текстовый автозапрос.
+        const useScreenshot =
+          autoAskScreenshot && getEffectiveIncludeImages(settings);
+        await runAsk(
+          useScreenshot
+            ? { withScreenshot: true, forceImages: true, keepScroll: true }
+            : undefined,
+        );
       },
     });
     scheduleAutoAskDrain();

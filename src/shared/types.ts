@@ -72,6 +72,8 @@ export interface ExtensionSettings {
   stealthDotDuration: StealthDotDuration;
   // Автоматический запрос ИИ при открытии страницы с вопросами (без нажатия «Спросить ИИ»).
   autoAsk: boolean;
+  // Автозапрос в режиме скриншота: каждый вопрос отправляется скриншотом блока.
+  screenshotAsk: boolean;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -109,6 +111,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   stealthMode: false,
   stealthDotDuration: 0,
   autoAsk: false,
+  screenshotAsk: false,
 };
 
 export function getEffectiveIncludeImages(

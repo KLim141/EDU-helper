@@ -6,9 +6,11 @@ import {
   mountQuestionWidget,
   refreshWidgetsToolbarMeta,
   setAutoAsk,
+  setAutoAskScreenshot,
   setStealthMode,
   setWidgetsHidden,
   triggerWidgetAsk,
+  cycleModelPreset,
 } from '../src/moodle/widget';
 import {
   loadSettings,
@@ -62,6 +64,8 @@ export default defineContentScript({
     void loadSettings()
       .then((settings) => {
         setStealthMode(Boolean(settings.stealthMode));
+        // Флаг скриншот-режима до автозапроса: очередь планируется сразу.
+        setAutoAskScreenshot(Boolean(settings.screenshotAsk));
         setAutoAsk(Boolean(settings.autoAsk));
       })
       .catch(() => {
@@ -147,6 +151,28 @@ export default defineContentScript({
         void saveSettings({ stealthMode: next });
         return;
       }
+      // Alt+A — цикл по четырём пресетам по кругу; с Shift — в обратном.
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === 'KeyA'
+      ) {
+        if (event.repeat) return;
+        const targetEl = event.target as HTMLElement | null;
+        const tag = targetEl?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          targetEl?.isContentEditable
+        ) {
+          return;
+        }
+        event.preventDefault();
+        cycleModelPreset(event.shiftKey);
+        return;
+      }
       // Alt+1 / Alt+2 / Alt+3 — «Спросить ИИ», «Спросить скриншотом» и «Глубже (HIGH)»
       // без мыши; работают и при скрытых виджетах (Alt+E), и в стелс-режиме.
       if (
@@ -192,9 +218,10 @@ export default defineContentScript({
       if (changes[SETTINGS_STORAGE_KEY]) {
         refreshWidgetsToolbarMeta();
         const next = changes[SETTINGS_STORAGE_KEY].newValue as
-          | { stealthMode?: boolean; autoAsk?: boolean }
+          | { stealthMode?: boolean; autoAsk?: boolean; screenshotAsk?: boolean }
           | undefined;
         setStealthMode(Boolean(next?.stealthMode));
+        setAutoAskScreenshot(Boolean(next?.screenshotAsk));
         setAutoAsk(Boolean(next?.autoAsk));
       }
     };
