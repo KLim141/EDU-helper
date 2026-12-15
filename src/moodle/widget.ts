@@ -54,6 +54,23 @@ function getProviderModel(settings: ExtensionSettings): string {
 // Цикл провайдеров для Alt+A: перебирает пресеты по кругу.
 let cycleBusy = false;
 
+/** Есть ли у провайдера API-ключ (токен) — фильтр цикла Alt+A. */
+function hasProviderApiKey(
+  settings: ExtensionSettings,
+  provider: ProviderId,
+): boolean {
+  switch (provider) {
+    case 'gemini':
+      return settings.geminiApiKey.trim().length > 0;
+    case 'claude':
+      return settings.claudeApiKey.trim().length > 0;
+    case 'openai-compat':
+      return settings.openaiApiKey.trim().length > 0;
+    case 'opencode':
+      return settings.opencodeToken.trim().length > 0;
+  }
+}
+
 /** Alt+A: следующий провайдер из пресетов по кругу; reverse — обратно. */
 export function cycleModelPreset(reverse = false): void {
   if (cycleBusy) return;
@@ -61,9 +78,9 @@ export function cycleModelPreset(reverse = false): void {
   void (async () => {
     try {
       const current = await loadSettings();
-      // Ненастроенные провайдеры пропускаем, пока есть хоть один настроенный.
+      // Цикл только по провайдерам с API-ключом; если ни у кого нет — по всем.
       const configured = MODEL_PRESETS.filter((p) =>
-        isProviderConfigured(current, p.provider),
+        hasProviderApiKey(current, p.provider),
       );
       const list = configured.length > 0 ? configured : MODEL_PRESETS;
       const idx = list.findIndex((p) => p.provider === current.provider);
