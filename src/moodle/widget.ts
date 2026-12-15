@@ -1774,14 +1774,22 @@ function mountWidgetHost(
   modelPresetSelect.title = 'Переключить модель (пресет) без входа в расширение';
   modelPresetSelect.setAttribute('aria-label', 'Пресет модели');
   modelPresetSelect.addEventListener('change', () => {
+    if (modelPresetSelect.value === '') return;
     const preset = MODEL_PRESETS[Number(modelPresetSelect.value)];
     if (!preset) return;
+    // Блокируем дропдаун на время переключения — иначе два быстрых выбора
+    // интерливинятся и хранилище может сойтись не с последним пресетом.
+    modelPresetSelect.disabled = true;
     void (async () => {
-      const current = await loadSettings();
-      const next = setProviderModel(current, preset.provider, preset.model);
-      cachedSettings = next;
-      await saveSettings(next);
-      updateToolbarMeta(next);
+      try {
+        const current = await loadSettings();
+        const next = setProviderModel(current, preset.provider, preset.model);
+        cachedSettings = next;
+        await saveSettings(next);
+        updateToolbarMeta(next);
+      } finally {
+        modelPresetSelect.disabled = false;
+      }
     })();
   });
 
