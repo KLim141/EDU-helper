@@ -1,6 +1,6 @@
 {
   "name": "edu-helper",
-  "version": "0.7.3",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "AI study assistant browser extension for edu.stankin.ru (Moodle / SEO 3KL)",
@@ -12,10 +12,14 @@
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
     "compile": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
+    "happy-dom": "^21.0.4",
     "typescript": "^5.8.2",
+    "vitest": "^5.1.2",
     "wxt": "^0.19.29"
   }
 }

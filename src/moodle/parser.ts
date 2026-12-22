@@ -1,4 +1,5 @@
 import type { ExtractedImage, ParsedQuestion } from '../shared/types';
+import { extractMathInClone } from './domMath';
 import {
   convertHtmlTablesToMarkdown,
   extractVisualPseudoTables,
@@ -30,6 +31,8 @@ const KNOWN_QUESTION_TYPES = [
 
 const MAX_IMAGES = 4;
 const MIN_IMAGE_DIMENSION = 32;
+const IMAGE_DECODE_TIMEOUT_MS = 5000;
+
 let fallbackIdCounter = 0;
 const questionIdMap = new WeakMap<HTMLElement, string>();
 
@@ -97,94 +100,33 @@ function normalizeWhitespace(raw: string): string {
     .trim();
 }
 
-function recordFormula(latex: string, formulasAcc: string[]): string {
-  const cleaned = latex.trim();
-  if (cleaned.length > 0) {
-    formulasAcc.push(cleaned);
-  }
-  return cleaned;
-}
-
 /**
  * Clones `container` and extracts clean readable text while preserving inline LaTeX
  * formulas and collecting them into `formulasAcc`. Never mutates the live DOM.
  */
-function extractCleanTextAndFormulas(container: Element, formulasAcc: string[]): string {
+function extractCleanTextAndFormulas(
+  container: Element,
+  formulasAcc: string[],
+): string {
   const clone = container.cloneNode(true) as Element;
+  const doc = clone.ownerDocument ?? document;
 
-  // Remove visually-hidden Moodle helper labels
-  clone
-    .querySelectorAll('.accesshide, .sr-only, .visually-hidden')
-    .forEach((el) => el.remove());
-
-  // 1. MathJax v2: <script type="math/tex"> (or mode=display)
-  clone.querySelectorAll('script[type^="math/tex"]').forEach((scriptEl) => {
-    const rawLatex = scriptEl.textContent ?? '';
-    const latex = recordFormula(rawLatex, formulasAcc);
-    if (!latex) {
-      scriptEl.remove();
-      return;
-    }
-    const isDisplay = (scriptEl.getAttribute('type') ?? '').includes('mode=display');
-    const replacement = document.createTextNode(isDisplay ? `$$${latex}$$` : `$${latex}$`);
-    scriptEl.replaceWith(replacement);
+  extractMathInClone(clone, {
+    wrapDelimiters: true,
+    onFormula: (latex) => {
+      formulasAcc.push(latex);
+    },
   });
-
-  // Remove MathJax v2 visual/preview nodes so formulas are not duplicated
-  clone
-    .querySelectorAll('.MathJax, .MathJax_Display, .MathJax_Preview, .MJX_Assistive_MathML')
-    .forEach((el) => el.remove());
-
-  // 2. MathJax v3: <mjx-container>
-  clone.querySelectorAll('mjx-container').forEach((mjxEl) => {
-    const annotation = mjxEl.querySelector('annotation[encoding="application/x-tex"]');
-    if (annotation?.textContent) {
-      const latex = recordFormula(annotation.textContent, formulasAcc);
-      if (latex) {
-        const isDisplay = mjxEl.getAttribute('display') === 'true';
-        mjxEl.replaceWith(document.createTextNode(isDisplay ? `$$${latex}$$` : `$${latex}$`));
-        return;
-      }
-    }
-    // Fallback: keep assistive MathML text if present
-    const assistive = mjxEl.querySelector('mjx-assistive-mml');
-    if (assistive?.textContent) {
-      mjxEl.replaceWith(document.createTextNode(assistive.textContent.trim()));
-    }
-  });
-
-  // 3. KaTeX or standalone MathML with TeX annotation
-  clone.querySelectorAll('annotation[encoding="application/x-tex"]').forEach((annEl) => {
-    const latex = recordFormula(annEl.textContent ?? '', formulasAcc);
-    if (!latex) return;
-    const wrapper = annEl.closest('.katex-display, .katex, math') ?? annEl;
-    const isDisplay = wrapper.classList.contains('katex-display');
-    wrapper.replaceWith(document.createTextNode(isDisplay ? `$$${latex}$$` : `$${latex}$`));
-  });
-
-  // 4. Moodle TeX filter images: <img class="texrender" alt="...">
-  clone.querySelectorAll('img.texrender[alt]').forEach((imgEl) => {
-    const alt = imgEl.getAttribute('alt') ?? '';
-    const latex = recordFormula(alt, formulasAcc);
-    if (latex) {
-      imgEl.replaceWith(document.createTextNode(`$${latex}$`));
-    } else {
-      imgEl.remove();
-    }
-  });
-
-  // Remove remaining non-content tags
-  clone.querySelectorAll('script, style, noscript').forEach((el) => el.remove());
 
   // Convert real HTML <table> elements to Markdown tables (preserving formulas & empty cells)
   convertHtmlTablesToMarkdown(clone);
 
   // Preserve line breaks for <br> and block elements
   clone.querySelectorAll('br').forEach((br) => {
-    br.replaceWith(document.createTextNode('\n'));
+    br.replaceWith(doc.createTextNode('\n'));
   });
   clone.querySelectorAll('p, div, li, tr, pre, blockquote').forEach((block) => {
-    block.appendChild(document.createTextNode('\n'));
+    block.appendChild(doc.createTextNode('\n'));
   });
 
   return normalizeWhitespace(clone.textContent ?? '');
@@ -207,7 +149,10 @@ function extractOptions(queEl: HTMLElement, formulasAcc: string[]): string[] {
         const text = normalizeWhitespace(opt.textContent ?? '');
         if (!text) continue;
         // Skip Moodle default placeholder option ("Выберите..." / "Choose...")
-        if ((opt.value === '' || opt.value === '0') && /выбер|choose|select|\.\.\./i.test(text)) {
+        if (
+          (opt.value === '' || opt.value === '0') &&
+          /выбер|choose|select|\.\.\./i.test(text)
+        ) {
           continue;
         }
         sharedChoices.add(text);
@@ -225,14 +170,18 @@ function extractOptions(queEl: HTMLElement, formulasAcc: string[]): string[] {
     }
 
     if (sharedChoices.size > 0) {
-      options.push(`Доступные варианты для сопоставления: ${Array.from(sharedChoices).join(' | ')}`);
+      options.push(
+        `Доступные варианты для сопоставления: ${Array.from(sharedChoices).join(' | ')}`,
+      );
     }
 
     return options;
   }
 
   // Case 2: Radio / checkbox choice rows (.r0, .r1)
-  const choiceRows = Array.from(answerEl.querySelectorAll(':scope > .r0, :scope > .r1, .r0, .r1'));
+  const choiceRows = Array.from(
+    answerEl.querySelectorAll(':scope > .r0, :scope > .r1, .r0, .r1'),
+  );
   const seenRows = new Set<Element>();
 
   for (const row of choiceRows) {
@@ -277,7 +226,9 @@ function extractOptions(queEl: HTMLElement, formulasAcc: string[]): string[] {
     const first = textInputs[0] as HTMLInputElement | HTMLTextAreaElement;
     const isTextarea = first.tagName.toLowerCase() === 'textarea';
     const placeholder = first.getAttribute('placeholder')?.trim();
-    const baseHint = isTextarea ? '[Поле для развёрнутого ответа]' : '[Поле для ввода ответа]';
+    const baseHint = isTextarea
+      ? '[Поле для развёрнутого ответа]'
+      : '[Поле для ввода ответа]';
     options.push(placeholder ? `${baseHint} (${placeholder})` : baseHint);
   }
 
@@ -308,10 +259,11 @@ export function findEssaySubparts(
 
   const parts: EssaySubpart[] = [];
   for (const block of blocks) {
+    if (!(block instanceof HTMLElement)) continue;
     const labelEl =
       block.querySelector('.question') ?? block.querySelector('label') ?? block;
     const label = extractCleanTextAndFormulas(labelEl, formulasAcc);
-    parts.push({ block: block as HTMLElement, label });
+    parts.push({ block, label });
   }
   return parts;
 }
@@ -344,7 +296,9 @@ function isDecorativeImage(img: HTMLImageElement): boolean {
   return false;
 }
 
-async function fetchImageAsBase64(url: string): Promise<{ mimeType: string; base64: string }> {
+async function fetchImageAsBase64(
+  url: string,
+): Promise<{ mimeType: string; base64: string }> {
   // Handle inline data URLs without network fetch
   if (url.startsWith('data:')) {
     const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.+)$/i.exec(url);
@@ -385,13 +339,27 @@ async function fetchImageAsBase64(url: string): Promise<{ mimeType: string; base
  * is made (the page itself has loaded this image). Falls back to fetch below
  * if the canvas is tainted or the image never decoded.
  */
-async function imgToBase64(img: HTMLImageElement): Promise<{ mimeType: string; base64: string }> {
+async function imgToBase64(
+  img: HTMLImageElement,
+): Promise<{ mimeType: string; base64: string }> {
   if (!img.complete) {
     await new Promise<void>((resolve) => {
-      const done = () => resolve();
+      let timerId: number | undefined;
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        if (timerId !== undefined) {
+          window.clearTimeout(timerId);
+          timerId = undefined;
+        }
+        img.removeEventListener('load', done);
+        img.removeEventListener('error', done);
+        resolve();
+      };
       img.addEventListener('load', done, { once: true });
       img.addEventListener('error', done, { once: true });
-      window.setTimeout(done, 5000);
+      timerId = window.setTimeout(done, IMAGE_DECODE_TIMEOUT_MS);
     });
   }
   if (img.naturalWidth === 0 || img.naturalHeight === 0) {
@@ -404,7 +372,10 @@ async function imgToBase64(img: HTMLImageElement): Promise<{ mimeType: string; b
   if (!ctx) throw new Error('Canvas 2D контекст недоступен.');
   ctx.drawImage(img, 0, 0);
   const dataUrl = canvas.toDataURL('image/png');
-  return { mimeType: 'image/png', base64: dataUrl.replace(/^data:image\/png;base64,/, '') };
+  return {
+    mimeType: 'image/png',
+    base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
+  };
 }
 
 async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
@@ -449,7 +420,7 @@ async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
         mimeType,
         base64,
       });
-    } catch (err) {
+    } catch {
       // Canvas path failed (tainted canvas, undecoded image) — fall back to fetch.
       try {
         const { mimeType, base64 } = await fetchImageAsBase64(url);
@@ -459,8 +430,8 @@ async function extractImages(queEl: HTMLElement): Promise<ExtractedImage[]> {
           mimeType,
           base64,
         });
-      } catch (err2) {
-        console.warn('[EDU-helper] Failed to extract image:', url, err2);
+      } catch (err) {
+        console.warn('[EDU-helper] Failed to extract image:', url, err);
       }
     }
   }
@@ -478,13 +449,15 @@ export async function parseQuestionElement(
 ): Promise<ParsedQuestion> {
   const id = getOrCreateQuestionId(queEl);
 
-  const numberNode = queEl.querySelector('.info .no') ?? queEl.querySelector('.qno');
+  const numberNode =
+    queEl.querySelector('.info .no') ?? queEl.querySelector('.qno');
   const numberLabel = normalizeWhitespace(numberNode?.textContent ?? '');
 
   const questionType = inferQuestionType(queEl);
   const formulasAcc: string[] = [];
 
-  const qtextEl = queEl.querySelector('.qtext') ?? queEl.querySelector('.formulation');
+  const qtextEl =
+    queEl.querySelector('.qtext') ?? queEl.querySelector('.formulation');
   let text = qtextEl ? extractCleanTextAndFormulas(qtextEl, formulasAcc) : '';
 
   if (qtextEl && /(?:\u00a0 ?){3,}/.test(qtextEl.textContent ?? '')) {
@@ -500,9 +473,9 @@ export async function parseQuestionElement(
     }
   }
 
-  //Detailed-вопросы с несколькими полями ответа: лейблы подвопросов живут
-  //вне .qtext, поэтому добавляем их в текст промпта (для закрытых вопросов
-  //subparts пуст и текст не меняется).
+  // Detailed-вопросы с несколькими полями ответа: лейблы подвопросов живут
+  // вне .qtext, поэтому добавляем их в текст промпта (для закрытых вопросов
+  // subparts пуст и текст не меняется).
   const subparts = findEssaySubparts(queEl, formulasAcc);
   if (subparts.length > 0) {
     const lines = subparts

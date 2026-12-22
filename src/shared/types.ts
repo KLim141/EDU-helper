@@ -11,9 +11,6 @@ export type OpenAiReasoningEffort =
 export type HistoryWindowSize = 0 | 5 | 10;
 /** Через сколько мс убирать стелс-точку у верного варианта; 0 — не убирать. */
 export type StealthDotDuration = 1000 | 3000 | 5000 | 0;
-/** Внешний вид виджета под вопросом: обычная карточка ЭОС или прозрачный
- *  режим «в тон странице» (фон/шрифт/цвет текста снимаются с окружающего DOM). */
-export type WidgetTheme = 'eos' | 'blend';
 
 export interface ChatTurn {
   user: string;
@@ -60,11 +57,6 @@ export interface ExtensionSettings {
   includeImages: boolean;
   /** Отдельная настройка отправки изображений (vision) для каждого провайдера. */
   providerIncludeImages: Partial<Record<ProviderId, boolean>>;
-  // Внешний вид виджета (popup → «Внешний вид виджета»)
-  widgetTheme: WidgetTheme;
-  showWidgetLogo: boolean;
-  /** Собственный логотип (data URL загруженного файла); '' — встроенный СТАНКИН. */
-  customLogoDataUrl: string;
   // Стелс-режим: виджет не показывается, управление Alt+1/Alt+2/Alt+3/Alt+S,
   // верный ответ отмечается точкой у правильного варианта.
   stealthMode: boolean;
@@ -105,25 +97,11 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   historyWindowSize: 0,
   includeImages: true,
   providerIncludeImages: {},
-  widgetTheme: 'eos',
-  showWidgetLogo: false,
-  customLogoDataUrl: '',
   stealthMode: false,
   stealthDotDuration: 0,
   autoAsk: false,
   screenshotAsk: false,
 };
-
-export function getEffectiveIncludeImages(
-  settings: ExtensionSettings,
-  provider: ProviderId = settings.provider,
-): boolean {
-  const perProvider = settings.providerIncludeImages?.[provider];
-  if (typeof perProvider === 'boolean') {
-    return perProvider;
-  }
-  return settings.includeImages;
-}
 
 export interface ExtractedImage {
   url: string;
@@ -140,6 +118,15 @@ export interface ParsedQuestion {
   options: string[];
   formulas: string[];
   images: ExtractedImage[];
+}
+
+export type TraceLogger = (label: string, detail?: string) => void;
+
+export interface AskProviderOptions {
+  history?: ChatTurn[];
+  signal?: AbortSignal;
+  trace?: TraceLogger;
+  isTest?: boolean;
 }
 
 export interface AskAiMessage {
@@ -164,6 +151,18 @@ export interface CancelAiMessage {
 export interface CancelAiResponse {
   ok: true;
   cancelled: boolean;
+}
+
+export interface GetTraceMessage {
+  type: 'GET_TRACE';
+  payload: {
+    requestId: string;
+  };
+}
+
+export interface GetTraceResponse {
+  ok: true;
+  line: string;
 }
 
 export interface CaptureTabMessage {
@@ -223,3 +222,11 @@ export interface AskAiErrorResponse {
 }
 
 export type AskAiResponse = AskAiSuccessResponse | AskAiErrorResponse;
+
+export type RuntimeMessage =
+  | AskAiMessage
+  | CancelAiMessage
+  | GetTraceMessage
+  | CaptureTabMessage
+  | ClearHistoryMessage
+  | TestConnectionMessage;

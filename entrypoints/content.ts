@@ -1,5 +1,6 @@
 import { findQuestionElements } from '../src/moodle/parser';
 import {
+  cycleModelPreset,
   detachGlobalListeners,
   getStealthMode,
   isQuestionMounted,
@@ -10,8 +11,8 @@ import {
   setStealthMode,
   setWidgetsHidden,
   triggerWidgetAsk,
-  cycleModelPreset,
 } from '../src/moodle/widget';
+import { sanitizeSettings } from '../src/shared/settings';
 import {
   loadSettings,
   loadWidgetsHidden,
@@ -22,6 +23,17 @@ import {
 } from '../src/shared/storage';
 
 const MUTATION_DEBOUNCE_MS = 50;
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
 
 function mountAllQuestions(root: ParentNode = document, hidden = false): void {
   const questions = findQuestionElements(root);
@@ -51,59 +63,65 @@ export default defineContentScript({
   runAt: 'document_start',
   main(ctx) {
     let widgetsHidden = false;
-
-    void loadWidgetsHidden()
-      .then((hidden) => {
-        widgetsHidden = hidden;
-        setWidgetsHidden(hidden);
-      })
-      .catch(() => {
-        // storage недоступен — остаёмся видимыми
-      });
-
-    void loadSettings()
-      .then((settings) => {
-        setStealthMode(Boolean(settings.stealthMode));
-        // Флаг скриншот-режима до автозапроса: очередь планируется сразу.
-        setAutoAskScreenshot(Boolean(settings.screenshotAsk));
-        setAutoAsk(Boolean(settings.autoAsk));
-      })
-      .catch(() => {
-        // storage недоступен — остаёмся в обычном режиме
-      });
-
-    mountAllQuestions(document, widgetsHidden);
-
-    const target = document.documentElement;
-    if (!target) return;
-
+    let initialStateReady = false;
+    let invalidated = false;
     let debounceTimer: number | undefined;
 
+    // Загружаем флаги видимости/стелса/настроек до первого монтирования, чтобы
+    // в скрытом или стелс-режиме виджеты не мелькали в DOM в первые миллисекунды.
+    void Promise.allSettled([loadWidgetsHidden(), loadSettings()]).then(
+      ([hiddenResult, settingsResult]) => {
+        if (invalidated) return;
+
+        if (hiddenResult.status === 'fulfilled') {
+          widgetsHidden = hiddenResult.value;
+          setWidgetsHidden(widgetsHidden);
+        }
+
+        if (settingsResult.status === 'fulfilled') {
+          const settings = settingsResult.value;
+          refreshWidgetsToolbarMeta(settings);
+          setStealthMode(Boolean(settings.stealthMode));
+          // Флаг скриншот-режима до автозапроса: очередь планируется сразу.
+          setAutoAskScreenshot(Boolean(settings.screenshotAsk));
+          setAutoAsk(Boolean(settings.autoAsk));
+        }
+
+        initialStateReady = true;
+        mountAllQuestions(document, widgetsHidden);
+      },
+    );
+
     const scheduleMount = (): void => {
+      if (!initialStateReady || invalidated) return;
       if (debounceTimer !== undefined) {
         window.clearTimeout(debounceTimer);
       }
       debounceTimer = window.setTimeout(() => {
         debounceTimer = undefined;
+        if (!initialStateReady || invalidated) return;
         mountAllQuestions(document, widgetsHidden);
       }, MUTATION_DEBOUNCE_MS);
     };
 
-    const observer = new MutationObserver((mutations) => {
-      if (!isRelevantMutation(mutations)) return;
-      scheduleMount();
-    });
+    const target = document.documentElement;
+    const observer = target
+      ? new MutationObserver((mutations) => {
+          if (!isRelevantMutation(mutations)) return;
+          scheduleMount();
+        })
+      : null;
 
-    observer.observe(target, {
-      childList: true,
-      subtree: true,
-    });
+    if (observer && target) {
+      observer.observe(target, {
+        childList: true,
+        subtree: true,
+      });
+    }
 
     const onDomReady = (): void => {
+      if (!initialStateReady || invalidated) return;
       mountAllQuestions(document, widgetsHidden);
-      // К моменту DOMContentLoaded тема ЭОС уже применилась — перечитать
-      // настройки и пересемплировать фон/шрифт страницы для blend-темы.
-      refreshWidgetsToolbarMeta();
     };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', onDomReady, { once: true });
@@ -123,6 +141,7 @@ export default defineContentScript({
         void saveWidgetsHidden(widgetsHidden);
         return;
       }
+
       // Alt+S — переключение стелс-режима с клавиатуры (дубль галочки в
       // настройках). Состояние зеркалится в storage, попап синхронизируется.
       if (
@@ -132,17 +151,7 @@ export default defineContentScript({
         !event.shiftKey &&
         event.code === 'KeyS'
       ) {
-        if (event.repeat) return;
-        const targetEl = event.target as HTMLElement | null;
-        const tag = targetEl?.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          targetEl?.isContentEditable
-        ) {
-          return;
-        }
+        if (event.repeat || isEditableTarget(event.target)) return;
         event.preventDefault();
         const next = !getStealthMode();
         // Оптимистично применяем сразу (идемпотентно с обработчиком
@@ -151,28 +160,20 @@ export default defineContentScript({
         void saveSettings({ stealthMode: next });
         return;
       }
-      // Alt+A — цикл по четырём пресетам по кругу; с Shift — в обратном.
+
+      // Alt+A — цикл по пресетам провайдеров по кругу; с Shift — в обратном.
       if (
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
         event.code === 'KeyA'
       ) {
-        if (event.repeat) return;
-        const targetEl = event.target as HTMLElement | null;
-        const tag = targetEl?.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          targetEl?.isContentEditable
-        ) {
-          return;
-        }
+        if (event.repeat || isEditableTarget(event.target)) return;
         event.preventDefault();
         cycleModelPreset(event.shiftKey);
         return;
       }
+
       // Alt+1 / Alt+2 / Alt+3 — «Спросить ИИ», «Спросить скриншотом» и «Глубже (HIGH)»
       // без мыши; работают и при скрытых виджетах (Alt+E), и в стелс-режиме.
       if (
@@ -184,16 +185,7 @@ export default defineContentScript({
           event.code === 'Digit2' ||
           event.code === 'Digit3')
       ) {
-        const targetEl = event.target as HTMLElement | null;
-        const tag = targetEl?.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          targetEl?.isContentEditable
-        ) {
-          return;
-        }
+        if (isEditableTarget(event.target)) return;
         event.preventDefault();
         const mode =
           event.code === 'Digit1'
@@ -216,13 +208,13 @@ export default defineContentScript({
         setWidgetsHidden(widgetsHidden);
       }
       if (changes[SETTINGS_STORAGE_KEY]) {
-        refreshWidgetsToolbarMeta();
-        const next = changes[SETTINGS_STORAGE_KEY].newValue as
-          | { stealthMode?: boolean; autoAsk?: boolean; screenshotAsk?: boolean }
-          | undefined;
-        setStealthMode(Boolean(next?.stealthMode));
-        setAutoAskScreenshot(Boolean(next?.screenshotAsk));
-        setAutoAsk(Boolean(next?.autoAsk));
+        const nextSettings = sanitizeSettings(
+          changes[SETTINGS_STORAGE_KEY].newValue,
+        );
+        refreshWidgetsToolbarMeta(nextSettings);
+        setStealthMode(Boolean(nextSettings.stealthMode));
+        setAutoAskScreenshot(Boolean(nextSettings.screenshotAsk));
+        setAutoAsk(Boolean(nextSettings.autoAsk));
       }
     };
 
@@ -230,13 +222,15 @@ export default defineContentScript({
     browser.storage.onChanged.addListener(onStorageChanged);
 
     ctx.onInvalidated(() => {
-      observer.disconnect();
+      invalidated = true;
+      observer?.disconnect();
       document.removeEventListener('DOMContentLoaded', onDomReady);
       window.removeEventListener('keydown', onKeyDown);
       detachGlobalListeners();
       browser.storage.onChanged.removeListener(onStorageChanged);
       if (debounceTimer !== undefined) {
         window.clearTimeout(debounceTimer);
+        debounceTimer = undefined;
       }
     });
   },
