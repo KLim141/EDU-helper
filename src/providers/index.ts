@@ -1,6 +1,6 @@
 import type {
   AskAiSuccessResponse,
-  ChatTurn,
+  AskProviderOptions,
   ExtensionSettings,
   ParsedQuestion,
 } from '../shared/types';
@@ -10,25 +10,24 @@ import { askOpenAiCompat } from './openai-compat';
 import { askOpenCode, dropLiveSession } from './opencode';
 
 export { RequestCancelledError } from './abort';
+export { HttpError } from './http';
 export { askClaude, askGemini, askOpenAiCompat, askOpenCode, dropLiveSession };
 
 export async function askConfiguredProvider(
   question: ParsedQuestion,
   promptText: string,
   settings: ExtensionSettings,
-  history: ChatTurn[] = [],
-  signal?: AbortSignal,
-  isTest = false,
+  options: AskProviderOptions = {},
 ): Promise<AskAiSuccessResponse> {
   switch (settings.provider) {
     case 'gemini':
-      return askGemini(question, promptText, settings, history, signal);
+      return askGemini(question, promptText, settings, options);
     case 'openai-compat':
-      return askOpenAiCompat(question, promptText, settings, history, signal);
+      return askOpenAiCompat(question, promptText, settings, options);
     case 'claude':
-      return askClaude(question, promptText, settings, history, signal);
+      return askClaude(question, promptText, settings, options);
     case 'opencode':
-      return askOpenCode(question, promptText, settings, history, signal, isTest);
+      return askOpenCode(question, promptText, settings, options);
     default: {
       const exhaustiveCheck: never = settings.provider;
       throw new Error(

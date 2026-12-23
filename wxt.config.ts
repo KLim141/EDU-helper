@@ -5,17 +5,9 @@ export default defineConfig({
     name: 'EDU-helper (STANKIN)',
     description: 'AI-помощник для образовательной среды edu.stankin.ru (Chrome & Firefox)',
     permissions: ['storage', 'activeTab'],
-    host_permissions: [
-      '<all_urls>',
-      'https://edu.stankin.ru/*',
-      'https://generativelanguage.googleapis.com/*',
-      'https://api.openai.com/*',
-      'https://openrouter.ai/*',
-      'https://api.groq.com/*',
-      'https://api.anthropic.com/*',
-      'http://localhost/*',
-      'http://127.0.0.1/*',
-    ],
+    // <all_urls> is required because users may point OpenAI-compatible or
+    // OpenCode providers at arbitrary self-hosted servers or tunnel domains.
+    host_permissions: ['<all_urls>'],
     ...(browser === 'firefox'
       ? {
           browser_specific_settings: {

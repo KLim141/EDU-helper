@@ -1,11 +1,17 @@
-import { createFetchSignal, RequestCancelledError } from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
+import { getActiveModelName } from '../shared/settings';
 import type {
   AskAiSuccessResponse,
-  ChatTurn,
+  AskProviderOptions,
   ExtensionSettings,
   ParsedQuestion,
 } from '../shared/types';
+import {
+  extractErrorDetail,
+  fetchWithTimeout,
+  filterValidImages,
+  parseJsonResponse,
+} from './http';
 
 interface ClaudeContentBlock {
   type?: string;
@@ -23,31 +29,14 @@ interface ClaudeResponse {
 
 const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
 
-function extractErrorDetail(rawText: string): string {
-  const trimmed = rawText.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = JSON.parse(trimmed) as {
-      error?: { message?: string };
-      message?: string;
-    };
-    const msg = parsed.error?.message ?? parsed.message;
-    if (typeof msg === 'string' && msg.trim()) {
-      return msg.trim().slice(0, 260);
-    }
-  } catch {
-    // Non-JSON response body
-  }
-  return trimmed.slice(0, 260);
-}
-
 export async function askClaude(
   question: ParsedQuestion,
   promptText: string,
   settings: ExtensionSettings,
-  history: ChatTurn[] = [],
-  signal?: AbortSignal,
+  options: AskProviderOptions = {},
 ): Promise<AskAiSuccessResponse> {
+  const { history = [], signal, trace } = options;
+
   const apiKey = settings.claudeApiKey.trim();
   if (!apiKey) {
     throw new Error(
@@ -55,10 +44,8 @@ export async function askClaude(
     );
   }
 
-  const model = settings.claudeModel.trim() || 'claude-3-5-sonnet-latest';
-  const validImages = settings.includeImages
-    ? question.images.filter((img) => Boolean(img.base64))
-    : [];
+  const model = getActiveModelName(settings, 'claude');
+  const validImages = filterValidImages(settings, question);
 
   const userContent =
     validImages.length > 0
@@ -101,10 +88,9 @@ export async function askClaude(
     ];
   }
 
-  let response: Response;
-  const fetchHandle = createFetchSignal(120_000, signal);
-  try {
-    response = await fetch(CLAUDE_API_URL, {
+  const response = await fetchWithTimeout(
+    CLAUDE_API_URL,
+    {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
@@ -113,22 +99,19 @@ export async function askClaude(
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
-      signal: fetchHandle.signal,
-    });
-  } catch (err) {
-    if (fetchHandle.isCancelled()) {
-      throw new RequestCancelledError();
-    }
-    if (fetchHandle.isTimedOut() || (err instanceof Error && err.name === 'TimeoutError')) {
-      throw new Error('Превышено время ожидания ответа от Anthropic Claude API (120 сек).');
-    }
-    const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
-    throw new Error(
-      `Не удалось подключиться к Anthropic Claude API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
-    );
-  } finally {
-    fetchHandle.cleanup();
-  }
+    },
+    {
+      timeoutMs: 120_000,
+      signal,
+      timeoutMessage:
+        'Превышено время ожидания ответа от Anthropic Claude API (120 сек).',
+      connectionError: (reason) =>
+        `Не удалось подключиться к Anthropic Claude API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
+      trace,
+      traceLabel: 'claude',
+      startTraceDetail: `POST messages model=${model} images=${validImages.length}`,
+    },
+  );
 
   const rawText = await response.text();
   if (!response.ok) {
@@ -138,19 +121,14 @@ export async function askClaude(
     );
   }
 
-  let data: ClaudeResponse;
-  try {
-    data = JSON.parse(rawText) as ClaudeResponse;
-  } catch {
-    throw new Error('Claude API вернул некорректный JSON-ответ.');
-  }
-
+  const data = parseJsonResponse<ClaudeResponse>(rawText, 'Claude API');
   const answer = (data.content ?? [])
     .filter((block) => block.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text ?? '')
     .join('\n')
     .trim();
 
+  trace?.('claude', `answer ${answer.length} chars`);
   if (!answer) {
     throw new Error('Claude API вернул пустой ответ.');
   }

@@ -48,3 +48,11 @@
 - [x] «В тон странице» (blend) theme: transparent surfaces, page font/color sampled from the question block
 - [x] Optional STANKIN logo in widget toolbar (built-in from edu.stankin.ru header, or user-uploaded image ≤512 KB)
 - [x] `Alt+1` / `Alt+2` hotkeys and stealth mode (hidden widget + subtle dot on the correct option)
+
+## Stage 9 — Refactoring, Appearance Simplification & Test Suite
+- [x] Remove transparent (`blend`) widget theme, widget logo (`stankinLogo.ts`), and popup appearance card; sanitize & migrate legacy storage keys on install/save
+- [x] Fix `TEST_CONNECTION` leaking active `.md` context profile, isolate per-request tracing in background memory (`GET_TRACE`), back question history with `storage.session`, and eliminate startup widget flash in stealth/hidden mode
+- [x] Decompose `src/moodle/widget.ts` into `src/moodle/widget/*` with deterministic `dispose()` cleanup, unify DOM math extraction (`src/moodle/domMath.ts`), and clean `entrypoints/content.ts`
+- [x] Decompose `src/providers/opencode.ts` into `src/providers/opencode/*` and unify provider HTTP/error/JSON helpers in `src/providers/http.ts`
+- [x] Decompose `entrypoints/popup/main.ts` into `dom.ts`, `state.ts`, `profiles.ts`, `autosave.ts`, and slim `main.ts`
+- [x] Add Vitest + `happy-dom` unit test suite covering settings, prompt, latex, tables, parser, markdown, stealth, cache, providers HTTP, OpenCode helpers, popup autosave, and background logic

@@ -27,6 +27,9 @@ jobs:
       - name: Typecheck
         run: npm run compile
 
+      - name: Unit tests
+        run: npm test
+
       - name: Build Chrome & Firefox zips
         run: |
           npm run zip

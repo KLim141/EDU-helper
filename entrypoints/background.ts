@@ -1,14 +1,27 @@
 import {
+  appendHistoryTurn,
+  clearQuestionHistory,
+  getHistoryForRequest,
+} from '../src/background/history';
+import {
+  buildAskRequestSettings,
+  buildTestConnectionSettings,
+} from '../src/background/requestSettings';
+import {
+  clearRequestTrace,
+  createTraceLogger,
+  getLastRequestTrace,
+  initRequestTrace,
+} from '../src/background/trace';
+import {
   askConfiguredProvider,
   dropLiveSession,
   RequestCancelledError,
 } from '../src/providers';
-import { loadSettings } from '../src/shared/storage';
-import { resetTrace } from '../src/shared/trace';
-import {
-  getEffectiveIncludeImages,
-  type AskAiMessage,
-  type AskAiResponse,
+import { loadSettings, migrateLegacyStorage } from '../src/shared/storage';
+import type {
+  AskAiMessage,
+  AskAiResponse,
   CancelAiMessage,
   CancelAiResponse,
   CaptureTabMessage,
@@ -16,52 +29,60 @@ import {
   ChatTurn,
   ClearHistoryMessage,
   ClearHistoryResponse,
+  GetTraceMessage,
+  GetTraceResponse,
   ParsedQuestion,
   TestConnectionMessage,
   TestConnectionResponse,
 } from '../src/shared/types';
 
-let questionHistory: ChatTurn[] = [];
 const activeRequests = new Map<string, AbortController>();
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function isAskAiMessage(message: unknown): message is AskAiMessage {
-  if (!message || typeof message !== 'object') {
+  if (!isRecord(message) || message.type !== 'ASK_AI' || !isRecord(message.payload)) {
     return false;
   }
-  const candidate = message as Partial<AskAiMessage>;
   return (
-    candidate.type === 'ASK_AI' &&
-    Boolean(candidate.payload) &&
-    typeof candidate.payload?.promptText === 'string' &&
-    Boolean(candidate.payload?.question)
+    typeof message.payload.promptText === 'string' &&
+    isRecord(message.payload.question)
   );
 }
 
 function isCancelAiMessage(message: unknown): message is CancelAiMessage {
-  if (!message || typeof message !== 'object') {
+  if (!isRecord(message) || message.type !== 'CANCEL_AI' || !isRecord(message.payload)) {
     return false;
   }
-  const candidate = message as Partial<CancelAiMessage>;
   return (
-    candidate.type === 'CANCEL_AI' &&
-    typeof candidate.payload?.requestId === 'string' &&
-    candidate.payload.requestId.length > 0
+    typeof message.payload.requestId === 'string' &&
+    message.payload.requestId.length > 0
   );
+}
+
+function isGetTraceMessage(message: unknown): message is GetTraceMessage {
+  if (!isRecord(message) || message.type !== 'GET_TRACE' || !isRecord(message.payload)) {
+    return false;
+  }
+  return typeof message.payload.requestId === 'string';
 }
 
 function isClearHistoryMessage(message: unknown): message is ClearHistoryMessage {
-  return (
-    Boolean(message) &&
-    typeof message === 'object' &&
-    (message as Partial<ClearHistoryMessage>).type === 'CLEAR_HISTORY'
-  );
+  return isRecord(message) && message.type === 'CLEAR_HISTORY';
 }
 
 function isCaptureTabMessage(message: unknown): message is CaptureTabMessage {
+  return isRecord(message) && message.type === 'CAPTURE_TAB';
+}
+
+function isTestConnectionMessage(message: unknown): message is TestConnectionMessage {
   return (
-    Boolean(message) &&
-    typeof message === 'object' &&
-    (message as Partial<CaptureTabMessage>).type === 'CAPTURE_TAB'
+    isRecord(message) &&
+    message.type === 'TEST_CONNECTION' &&
+    isRecord(message.payload) &&
+    isRecord(message.payload.settings)
   );
 }
 
@@ -80,29 +101,12 @@ async function handleCaptureTab(windowId?: number): Promise<CaptureTabResponse> 
   }
 }
 
-function isTestConnectionMessage(message: unknown): message is TestConnectionMessage {
-  return (
-    Boolean(message) &&
-    typeof message === 'object' &&
-    (message as Partial<TestConnectionMessage>).type === 'TEST_CONNECTION' &&
-    Boolean((message as Partial<TestConnectionMessage>).payload?.settings)
-  );
-}
-
 async function handleTestConnection(
   message: TestConnectionMessage,
 ): Promise<TestConnectionResponse> {
   const startedAt = Date.now();
   try {
-    const testSettings = {
-      ...message.payload.settings,
-      systemPrompt: 'Ответь одним словом: OK',
-      contextNotes: '',
-      includeImages: false,
-      // Тест не должен трогать живую сессию: иначе он создаёт сессию с
-      // тестовым промптом или пишет ping в рабочую сессию.
-      opencodeKeepSession: false,
-    };
+    const testSettings = buildTestConnectionSettings(message.payload.settings);
     const dummyQuestion: ParsedQuestion = {
       id: 'ping',
       numberLabel: '',
@@ -112,14 +116,10 @@ async function handleTestConnection(
       formulas: [],
       images: [],
     };
-    const result = await askConfiguredProvider(
-      dummyQuestion,
-      'ping',
-      testSettings,
-      [],
-      undefined,
-      true,
-    );
+    const result = await askConfiguredProvider(dummyQuestion, 'ping', testSettings, {
+      history: [],
+      isTest: true,
+    });
     return {
       ok: true,
       latencyMs: Date.now() - startedAt,
@@ -156,56 +156,37 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
 
   try {
     const baseSettings = await loadSettings();
+    const settings = buildAskRequestSettings(baseSettings, {
+      thinkingLevelOverride,
+      forceIncludeImages,
+    });
 
-    const settings = {
-      ...baseSettings,
-      geminiThinkingLevel: thinkingLevelOverride ?? baseSettings.geminiThinkingLevel,
-      openaiReasoningEffort:
-        thinkingLevelOverride === 'HIGH' &&
-        baseSettings.openaiReasoningEffort &&
-        baseSettings.openaiReasoningEffort !== 'xhigh'
-          ? ('high' as const)
-          : baseSettings.openaiReasoningEffort,
-      includeImages: forceIncludeImages
-        ? true
-        : getEffectiveIncludeImages(baseSettings),
-    };
+    if (requestId) {
+      initRequestTrace(requestId, settings.provider);
+    }
+    const trace = createTraceLogger(requestId);
 
-    // Стартовая строка трассировки этого запроса: виджет не покажет логи
-    // предыдущего запроса или другого провайдера.
-    void resetTrace(settings.provider);
-
-    const isFollowUp = Array.isArray(followUpHistory) && followUpHistory.length > 0;
+    const isFollowUp =
+      Array.isArray(followUpHistory) && followUpHistory.length > 0;
     const usesServerSession =
       settings.provider === 'opencode' && settings.opencodeKeepSession;
     const windowSize = usesServerSession ? 0 : (settings.historyWindowSize ?? 0);
 
-    let activeHistory: ChatTurn[] = [];
-    if (isFollowUp) {
-      activeHistory = followUpHistory;
-    } else if (windowSize <= 0) {
-      questionHistory = [];
-    } else {
-      if (questionHistory.length >= windowSize) {
-        // Auto-reset history after N questions so context never bloats
-        questionHistory = [];
-      }
-      activeHistory = questionHistory;
-    }
+    const activeHistory: ChatTurn[] = isFollowUp
+      ? followUpHistory
+      : await getHistoryForRequest(windowSize);
 
-    const result = await askConfiguredProvider(
-      question,
-      promptText,
-      settings,
-      activeHistory,
-      controller?.signal,
-    );
+    const result = await askConfiguredProvider(question, promptText, settings, {
+      history: activeHistory,
+      signal: controller?.signal,
+      trace,
+    });
 
     if (!isFollowUp && windowSize > 0) {
-      questionHistory.push({
-        user: promptText,
-        assistant: result.answer,
-      });
+      await appendHistoryTurn(
+        { user: promptText, assistant: result.answer },
+        windowSize,
+      );
     }
 
     return result;
@@ -232,46 +213,65 @@ async function handleAskAi(message: AskAiMessage): Promise<AskAiResponse> {
   } finally {
     if (requestId) {
       activeRequests.delete(requestId);
+      clearRequestTrace(requestId);
     }
   }
 }
 
+async function handleClearHistory(): Promise<ClearHistoryResponse> {
+  const clearedCount = await clearQuestionHistory();
+  // «Сбросить историю» также убивает живую сессию OpenCode.
+  void loadSettings()
+    .then((s) => (s.provider === 'opencode' ? dropLiveSession() : undefined))
+    .catch(() => undefined);
+  return { ok: true, clearedCount };
+}
+
 export default defineBackground(() => {
+  browser.runtime.onInstalled.addListener(() => {
+    void migrateLegacyStorage();
+  });
+
   browser.runtime.onMessage.addListener(
     (message: unknown, sender: { tab?: { windowId?: number } }) => {
-    if (isClearHistoryMessage(message)) {
-      const clearedCount = questionHistory.length;
-      questionHistory = [];
-      // «Сбросить историю» также убивает живую сессию OpenCode.
-      void loadSettings()
-        .then((s) => (s.provider === 'opencode' ? dropLiveSession() : undefined))
-        .catch(() => undefined);
-      const res: ClearHistoryResponse = { ok: true, clearedCount };
-      return Promise.resolve(res);
-    }
-
-    if (isCaptureTabMessage(message)) {
-      return handleCaptureTab(sender.tab?.windowId);
-    }
-
-    if (isTestConnectionMessage(message)) {
-      return handleTestConnection(message);
-    }
-
-    if (isCancelAiMessage(message)) {
-      const controller = activeRequests.get(message.payload.requestId);
-      if (controller) {
-        controller.abort();
-        activeRequests.delete(message.payload.requestId);
+      if (isClearHistoryMessage(message)) {
+        return handleClearHistory();
       }
-      const res: CancelAiResponse = { ok: true, cancelled: Boolean(controller) };
-      return Promise.resolve(res);
-    }
 
-    if (isAskAiMessage(message)) {
-      return handleAskAi(message);
-    }
+      if (isCaptureTabMessage(message)) {
+        return handleCaptureTab(sender.tab?.windowId);
+      }
 
-    return undefined;
-  });
+      if (isTestConnectionMessage(message)) {
+        return handleTestConnection(message);
+      }
+
+      if (isGetTraceMessage(message)) {
+        const res: GetTraceResponse = {
+          ok: true,
+          line: getLastRequestTrace(message.payload.requestId),
+        };
+        return Promise.resolve(res);
+      }
+
+      if (isCancelAiMessage(message)) {
+        const controller = activeRequests.get(message.payload.requestId);
+        if (controller) {
+          controller.abort();
+          activeRequests.delete(message.payload.requestId);
+        }
+        const res: CancelAiResponse = {
+          ok: true,
+          cancelled: Boolean(controller),
+        };
+        return Promise.resolve(res);
+      }
+
+      if (isAskAiMessage(message)) {
+        return handleAskAi(message);
+      }
+
+      return undefined;
+    },
+  );
 });

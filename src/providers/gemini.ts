@@ -1,16 +1,19 @@
-import {
-  createFetchSignal,
-  RequestCancelledError,
-  waitWithSignal,
-} from './abort';
 import { buildEffectiveSystemPrompt } from '../shared/prompt';
+import { getActiveModelName } from '../shared/settings';
 import type {
   AskAiSuccessResponse,
-  ChatTurn,
+  AskProviderOptions,
   ExtensionSettings,
   ParsedQuestion,
   ThinkingLevel,
 } from '../shared/types';
+import { waitWithSignal } from './abort';
+import {
+  extractErrorDetail,
+  fetchWithTimeout,
+  filterValidImages,
+  parseJsonResponse,
+} from './http';
 
 const GEMINI_25_BUDGET_BY_LEVEL: Record<ThinkingLevel, number> = {
   MINIMAL: 0,
@@ -48,31 +51,14 @@ interface GeminiResponse {
   };
 }
 
-function extractErrorDetail(rawText: string): string {
-  const trimmed = rawText.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = JSON.parse(trimmed) as {
-      error?: { message?: string };
-      message?: string;
-    };
-    const msg = parsed.error?.message ?? parsed.message;
-    if (typeof msg === 'string' && msg.trim()) {
-      return msg.trim().slice(0, 260);
-    }
-  } catch {
-    // Non-JSON response body
-  }
-  return trimmed.slice(0, 260);
-}
-
 export async function askGemini(
   question: ParsedQuestion,
   promptText: string,
   settings: ExtensionSettings,
-  history: ChatTurn[] = [],
-  signal?: AbortSignal,
+  options: AskProviderOptions = {},
 ): Promise<AskAiSuccessResponse> {
+  const { history = [], signal, trace } = options;
+
   const apiKey = settings.geminiApiKey.trim();
   if (!apiKey) {
     throw new Error(
@@ -80,26 +66,24 @@ export async function askGemini(
     );
   }
 
-  const model = settings.geminiModel.trim() || 'gemini-3.5-flash-lite';
+  const model = getActiveModelName(settings, 'gemini');
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model,
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+  const validImages = filterValidImages(settings, question);
   const parts: Array<
     | { text: string }
     | { inline_data: { mime_type: string; data: string } }
   > = [{ text: promptText }];
 
-  if (settings.includeImages && question.images.length > 0) {
-    for (const img of question.images) {
-      if (!img.base64) continue;
-      parts.push({
-        inline_data: {
-          mime_type: img.mimeType || 'image/png',
-          data: img.base64,
-        },
-      });
-    }
+  for (const img of validImages) {
+    parts.push({
+      inline_data: {
+        mime_type: img.mimeType || 'image/png',
+        data: img.base64,
+      },
+    });
   }
 
   const rawLevel: ThinkingLevel = settings.geminiThinkingLevel || 'LOW';
@@ -148,33 +132,33 @@ export async function askGemini(
   let rawText = '';
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const fetchHandle = createFetchSignal(120_000, signal);
-    try {
-      response = await fetch(endpoint, {
+    response = await fetchWithTimeout(
+      endpoint,
+      {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: serializedBody,
-        signal: fetchHandle.signal,
-      });
-    } catch (err) {
-      if (fetchHandle.isCancelled()) {
-        throw new RequestCancelledError();
-      }
-      if (fetchHandle.isTimedOut() || (err instanceof Error && err.name === 'TimeoutError')) {
-        throw new Error('Превышено время ожидания ответа от Gemini API (120 сек).');
-      }
-      const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
-      throw new Error(
-        `Не удалось подключиться к Gemini API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
-      );
-    } finally {
-      fetchHandle.cleanup();
-    }
+      },
+      {
+        timeoutMs: 120_000,
+        signal,
+        timeoutMessage: 'Превышено время ожидания ответа от Gemini API (120 сек).',
+        connectionError: (reason) =>
+          `Не удалось подключиться к Gemini API. Проверьте интернет-соединение или настройки VPN/прокси${reason}.`,
+        trace,
+        traceLabel: 'gemini',
+        startTraceDetail:
+          attempt === 0
+            ? `POST generateContent model=${model} level=${level} images=${validImages.length}`
+            : `retry POST generateContent model=${model} (after HTTP 503)`,
+      },
+    );
 
     rawText = await response.text();
     if (response.status === 503 && attempt === 0) {
+      trace?.('gemini', 'HTTP 503, retrying in 1200ms');
       await waitWithSignal(1200, signal);
       continue;
     }
@@ -192,13 +176,7 @@ export async function askGemini(
     );
   }
 
-  let data: GeminiResponse;
-  try {
-    data = JSON.parse(rawText) as GeminiResponse;
-  } catch {
-    throw new Error('Gemini API вернул некорректный JSON-ответ.');
-  }
-
+  const data = parseJsonResponse<GeminiResponse>(rawText, 'Gemini API');
   const candidate = data.candidates?.[0];
   const answer = (candidate?.content?.parts ?? [])
     .filter((part) => !part.thought && typeof part.text === 'string')
@@ -207,6 +185,7 @@ export async function askGemini(
     .join('\n')
     .trim();
 
+  trace?.('gemini', `answer ${answer.length} chars`);
   if (!answer) {
     const reason = data.promptFeedback?.blockReason ?? candidate?.finishReason;
     throw new Error(
