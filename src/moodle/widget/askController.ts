@@ -205,7 +205,10 @@ export function createAskController(options: AskControllerOptions): AskControlle
       }
 
       if (!response.ok) {
-        if (response.aborted) return;
+        if (response.aborted) {
+          restorePreviousOrClear();
+          return;
+        }
         getResultView().renderError(
           response.error || 'Неизвестная ошибка провайдера ИИ.',
         );

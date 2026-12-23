@@ -9,6 +9,13 @@ interface SessionStorageArea {
 }
 
 let inMemoryHistory: ChatTurn[] = [];
+let historyQueue: Promise<unknown> = Promise.resolve();
+
+function withHistoryLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = historyQueue.then(fn, fn);
+  historyQueue = run.catch(() => undefined);
+  return run;
+}
 
 function getSessionStorage(): SessionStorageArea | null {
   try {
@@ -79,34 +86,40 @@ async function writeHistory(turns: ChatTurn[]): Promise<void> {
  * Returns the active question history for the next request, resetting it if
  * history is disabled (windowSize <= 0) or has reached the configured window cap.
  */
-export async function getHistoryForRequest(
+export function getHistoryForRequest(
   windowSize: number,
 ): Promise<ChatTurn[]> {
-  if (windowSize <= 0) {
-    await writeHistory([]);
-    return [];
-  }
-  const current = await readHistory();
-  if (current.length >= windowSize) {
-    await writeHistory([]);
-    return [];
-  }
-  return current;
+  return withHistoryLock(async () => {
+    if (windowSize <= 0) {
+      await writeHistory([]);
+      return [];
+    }
+    const current = await readHistory();
+    if (current.length >= windowSize) {
+      await writeHistory([]);
+      return [];
+    }
+    return current;
+  });
 }
 
-export async function appendHistoryTurn(
+export function appendHistoryTurn(
   turn: ChatTurn,
   windowSize: number,
 ): Promise<void> {
-  if (windowSize <= 0) return;
-  const current = await readHistory();
-  const next = current.length >= windowSize ? [turn] : [...current, turn];
-  await writeHistory(next);
+  if (windowSize <= 0) return Promise.resolve();
+  return withHistoryLock(async () => {
+    const current = await readHistory();
+    const next = current.length >= windowSize ? [turn] : [...current, turn];
+    await writeHistory(next);
+  });
 }
 
-export async function clearQuestionHistory(): Promise<number> {
-  const current = await readHistory();
-  const count = current.length;
-  await writeHistory([]);
-  return count;
+export function clearQuestionHistory(): Promise<number> {
+  return withHistoryLock(async () => {
+    const current = await readHistory();
+    const count = current.length;
+    await writeHistory([]);
+    return count;
+  });
 }

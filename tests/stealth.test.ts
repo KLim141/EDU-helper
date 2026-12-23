@@ -350,4 +350,46 @@ describe('applyStealthDot and timers', () => {
       0, 1,
     ]);
   });
+
+  it('marks both options in multi-choice when the first matched option is longer than 120 chars', () => {
+    const longBody = Array.from({ length: 24 }, (_, i) => `элемент${i}`).join(' ');
+    expect(longBody.length).toBeGreaterThan(120);
+
+    const options = [
+      { prefix: 'a', body: longBody, full: `a. ${longBody}` },
+      { prefix: 'b', body: 'второй верный вариант', full: 'b. второй верный вариант' },
+      { prefix: 'c', body: 'неверный вариант', full: 'c. неверный вариант' },
+    ];
+
+    // Full >120-char option followed by second option must NOT subsume option b
+    const multiFull = `a) ${longBody}; b) второй верный вариант`;
+    expect(selectMatchedOptionIndices(options, multiFull, false, false)).toEqual([
+      0, 1,
+    ]);
+
+    // Truncated >120-char option followed by second option must also keep both
+    const multiTruncated = `a) ${longBody.slice(0, 125)}...; b) второй верный вариант`;
+    expect(selectMatchedOptionIndices(options, multiTruncated, false, false)).toEqual([
+      0, 1,
+    ]);
+
+    // Single long option alone still matches cleanly without false positives
+    expect(
+      selectMatchedOptionIndices(options, `a) ${longBody}.`, false, true),
+    ).toEqual([0]);
+  });
+
+  it('matches Cyrillic DOM prefixes bidirectionally with Latin codes (excluding b/в)', () => {
+    const cyrA = { prefix: 'а', body: 'первый', full: 'а. первый' };
+    const cyrC = { prefix: 'с', body: 'третий', full: 'с. третий' };
+    const cyrV = { prefix: 'в', body: 'второй', full: 'в. второй' };
+
+    expect(isOptionMatched(cyrA, 'a)', true)).toBe(true);
+    expect(isOptionMatched(cyrC, 'c)', true)).toBe(true);
+    expect(isOptionMatched(cyrA, 'a, c', true)).toBe(true);
+    expect(isOptionMatched(cyrC, 'a, c', true)).toBe(true);
+    expect(isOptionMatched(cyrA, 'a) первый', false)).toBe(true);
+    // "в" must NOT match Latin "b" because Russian alphabetical options use а, б, в, г
+    expect(isOptionMatched(cyrV, 'b)', true)).toBe(false);
+  });
 });

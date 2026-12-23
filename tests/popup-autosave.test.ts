@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createAutoSaveController,
   createToastController,
+  diffSettings,
   stableStringify,
 } from '../entrypoints/popup/autosave';
 import { getPopupElements } from '../entrypoints/popup/dom';
@@ -321,6 +322,60 @@ describe('createAutoSaveController', () => {
     expect(showToast).toHaveBeenCalledWith('Сохранено повторно', 'success');
 
     errorSpy.mockRestore();
+  });
+
+  it('sends only changed fields (diff patch) so concurrent external toggles are not overwritten', async () => {
+    let storageState = makeSettings({
+      provider: 'gemini',
+      geminiModel: 'gemini-3.5-flash-lite',
+      stealthMode: false,
+    });
+    let current = { ...storageState };
+
+    let resolvePopupSave!: (value: ExtensionSettings) => void;
+    const save = vi.fn((patch: Partial<ExtensionSettings>) => {
+      return new Promise<ExtensionSettings>((resolve) => {
+        resolvePopupSave = () => {
+          // Simulate merging patch onto latest storage (after Alt+S already flipped stealthMode!)
+          storageState = sanitizeSettings({ ...storageState, ...patch });
+          resolve(storageState);
+        };
+      });
+    });
+
+    const apply = vi.fn((next: ExtensionSettings) => {
+      current = next;
+    });
+    const showToast = vi.fn();
+
+    const ctrl = createAutoSaveController({
+      collect: () => current,
+      apply,
+      showToast,
+      save,
+    });
+    ctrl.markInitialized(current);
+
+    // User edits only geminiModel in popup
+    current = { ...current, geminiModel: 'gemini-4-hydrogen' };
+    ctrl.flush();
+
+    // Verify only the changed key was sent — NOT stealthMode
+    expect(save).toHaveBeenCalledWith({ geminiModel: 'gemini-4-hydrogen' });
+    expect(diffSettings(storageState, current)).toEqual({
+      geminiModel: 'gemini-4-hydrogen',
+    });
+
+    // External Alt+S arrives while popup save is still in flight
+    storageState = { ...storageState, stealthMode: true };
+    ctrl.handleExternalStorageChange(storageState);
+    expect(current.stealthMode).toBe(true);
+
+    // In-flight popup save commits onto latest storage: both changes survive!
+    resolvePopupSave(storageState);
+    await Promise.resolve();
+    expect(storageState.stealthMode).toBe(true);
+    expect(storageState.geminiModel).toBe('gemini-4-hydrogen');
   });
 });
 

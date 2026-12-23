@@ -22,18 +22,25 @@ const TIER_PREFIX_AND_BODY = 3;
 const TIER_EXACT = 4;
 
 /**
- * Unambiguous Cyrillic lookalikes for Latin option prefixes (e.g. Russian LLMs
- * often output Cyrillic "с)" instead of Latin "c)" for Moodle's "c." option).
- * Deliberately excludes "в"/"b" because Russian alphabetical options use а, б, в, г.
+ * Unambiguous bidirectional Latin <-> Cyrillic lookalikes for single-letter
+ * option prefixes (e.g. Russian LLMs writing Cyrillic "с)" for Moodle's "c.",
+ * or Latin "a)" for Cyrillic "а."). Deliberately excludes "b"/"в" because
+ * Russian alphabetical options use а, б, в, г.
  */
-const LATIN_TO_CYRILLIC_LOOKALIKE: Record<string, string> = {
-  a: 'а',
-  c: 'с',
-  e: 'е',
-  o: 'о',
-  p: 'р',
-  x: 'х',
-};
+const PREFIX_LOOKALIKE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['a', 'а'],
+  ['c', 'с'],
+  ['e', 'е'],
+  ['o', 'о'],
+  ['p', 'р'],
+  ['x', 'х'],
+];
+
+const PREFIX_LOOKALIKE_MAP: Record<string, string> = {};
+for (const [latin, cyrillic] of PREFIX_LOOKALIKE_PAIRS) {
+  PREFIX_LOOKALIKE_MAP[latin] = cyrillic;
+  PREFIX_LOOKALIKE_MAP[cyrillic] = latin;
+}
 
 // Таймеры автоубирания точек (настройка stealthDotDuration): вопрос -> timerId.
 const dotRemovalTimers = new Map<HTMLElement, number>();
@@ -70,8 +77,8 @@ export function extractOptionParts(el: Element): OptionParts {
 }
 
 function buildPrefixPattern(prefix: string): string {
-  if (prefix.length === 1 && prefix in LATIN_TO_CYRILLIC_LOOKALIKE) {
-    return `[${escapeRegExp(prefix)}${LATIN_TO_CYRILLIC_LOOKALIKE[prefix]}]`;
+  if (prefix.length === 1 && prefix in PREFIX_LOOKALIKE_MAP) {
+    return `[${escapeRegExp(prefix)}${escapeRegExp(PREFIX_LOOKALIKE_MAP[prefix])}]`;
   }
   return escapeRegExp(prefix);
 }
@@ -92,9 +99,19 @@ function findProbeSpans(
 
   let match: RegExpExecArray | null;
   while ((match = regex.exec(normalizedAnswer)) !== null) {
+    let end = match.index + match[0].length;
+    if (isLong) {
+      const rest = normalizedAnswer.slice(match.index);
+      if (
+        rest.startsWith(needle) &&
+        !/^[a-zа-яё0-9]/.test(rest.slice(needle.length))
+      ) {
+        end = match.index + needle.length;
+      }
+    }
     spans.push({
       start: match.index,
-      end: match.index + match[0].length,
+      end,
       tier,
       prefixMatched,
     });
@@ -138,15 +155,30 @@ function collectOptionSpans(
     const isLong = candidate.length > MAX_PROBE_LENGTH;
     const probe = isLong ? candidate.slice(0, MAX_PROBE_LENGTH) : candidate;
     const pattern = isLong
-      ? `(?<![a-zа-яё0-9])${prefixPat}[.)\\]]?\\s+${escapeRegExp(probe)}`
-      : `(?<![a-zа-яё0-9])${prefixPat}[.)\\]]?\\s+${escapeRegExp(probe)}(?![a-zа-яё0-9])`;
+      ? `(?<![a-zа-яё0-9])(${prefixPat}[.)\\]]?\\s+)${escapeRegExp(probe)}`
+      : `(?<![a-zа-яё0-9])(${prefixPat}[.)\\]]?\\s+)${escapeRegExp(probe)}(?![a-zа-яё0-9])`;
     const regex = new RegExp(pattern, 'g');
 
     let match: RegExpExecArray | null;
     while ((match = regex.exec(normalizedAnswer)) !== null) {
-      const end = match.index + match[0].length;
+      const bodyStart = match.index + match[1].length;
+      let end = match.index + match[0].length;
+      let matchedFullCandidate = !isLong;
+
+      if (isLong) {
+        const rest = normalizedAnswer.slice(bodyStart);
+        if (
+          rest.startsWith(candidate) &&
+          !/^[a-zа-яё0-9]/.test(rest.slice(candidate.length))
+        ) {
+          end = bodyStart + candidate.length;
+          matchedFullCandidate = true;
+        }
+      }
+
       const tail = normalizedAnswer.slice(end).replace(/[.,;!\s]+/g, '');
-      const isFullExact = match.index === 0 && (!isLong ? tail === '' : true);
+      const isFullExact =
+        match.index === 0 && matchedFullCandidate && tail === '';
       spans.push({
         start: match.index,
         end: isFullExact ? normalizedAnswer.length : end,

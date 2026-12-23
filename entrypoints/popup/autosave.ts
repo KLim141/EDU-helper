@@ -69,6 +69,25 @@ export function createToastController(toastEl: HTMLSpanElement): ToastController
   };
 }
 
+/**
+ * Computes a minimal partial patch containing only keys whose values changed
+ * between `base` and `next`, so popup autosave never clobbers unrelated fields
+ * updated externally (e.g. Alt+S stealthMode or Alt+A provider switch).
+ */
+export function diffSettings(
+  base: ExtensionSettings,
+  next: ExtensionSettings,
+): Partial<ExtensionSettings> {
+  const patch: Partial<ExtensionSettings> = {};
+  const keys = Object.keys(next) as Array<keyof ExtensionSettings>;
+  for (const key of keys) {
+    if (stableStringify(base[key]) !== stableStringify(next[key])) {
+      (patch as Record<string, unknown>)[key] = next[key];
+    }
+  }
+  return patch;
+}
+
 export function createAutoSaveController(deps: AutoSaveDeps): AutoSaveController {
   const save = deps.save ?? saveSettings;
   const debounceMs = deps.debounceMs ?? DEFAULT_DEBOUNCE_MS;
@@ -76,6 +95,7 @@ export function createAutoSaveController(deps: AutoSaveDeps): AutoSaveController
   let isInitialized = false;
   let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSelfSavedJson = '';
+  let lastCommitted: ExtensionSettings | null = null;
   let saveSeq = 0;
 
   const clearTimer = (): void => {
@@ -98,11 +118,21 @@ export function createAutoSaveController(deps: AutoSaveDeps): AutoSaveController
       return;
     }
 
+    const patch = lastCommitted ? diffSettings(lastCommitted, updated) : updated;
+    if (Object.keys(patch).length === 0) {
+      if (toastMessage) {
+        deps.showToast(toastMessage, 'success');
+      }
+      return;
+    }
+
     const seq = ++saveSeq;
     lastSelfSavedJson = serialized;
-    void save(updated)
+    lastCommitted = updated;
+    void save(patch)
       .then((saved) => {
         if (seq === saveSeq) {
+          lastCommitted = saved;
           lastSelfSavedJson = stableStringify(saved);
         }
         if (toastMessage) {
@@ -112,6 +142,7 @@ export function createAutoSaveController(deps: AutoSaveDeps): AutoSaveController
       .catch((error) => {
         console.error('[EDU-helper] Failed to auto-save settings:', error);
         if (seq === saveSeq) {
+          lastCommitted = null;
           lastSelfSavedJson = '';
         }
         deps.showToast('Ошибка автосохранения', 'error');
@@ -134,16 +165,21 @@ export function createAutoSaveController(deps: AutoSaveDeps): AutoSaveController
 
     try {
       const updated = deps.collect();
+      const patch = lastCommitted ? diffSettings(lastCommitted, updated) : updated;
+      const payload = Object.keys(patch).length > 0 ? patch : updated;
       lastSelfSavedJson = stableStringify(updated);
-      const saved = await save(updated);
+      lastCommitted = updated;
+      const saved = await save(payload);
       if (seq === saveSeq) {
+        lastCommitted = saved;
         lastSelfSavedJson = stableStringify(saved);
+        deps.apply(saved);
       }
-      deps.apply(saved);
       deps.showToast('Сохранено!', 'success');
     } catch (error) {
       console.error('[EDU-helper] Failed to save settings:', error);
       if (seq === saveSeq) {
+        lastCommitted = null;
         lastSelfSavedJson = '';
       }
       deps.showToast('Ошибка сохранения', 'error');
@@ -160,13 +196,16 @@ export function createAutoSaveController(deps: AutoSaveDeps): AutoSaveController
     }
     clearTimer();
     saveSeq += 1;
+    lastCommitted = next;
     lastSelfSavedJson = serialized;
     deps.apply(next);
   };
 
   const markInitialized = (initialSettings?: ExtensionSettings): void => {
     isInitialized = true;
-    lastSelfSavedJson = stableStringify(initialSettings ?? deps.collect());
+    const initial = initialSettings ?? deps.collect();
+    lastCommitted = initial;
+    lastSelfSavedJson = stableStringify(initial);
   };
 
   return {

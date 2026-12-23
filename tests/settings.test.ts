@@ -9,6 +9,7 @@ import {
   parseStealthDotDuration,
   sanitizeSettings,
 } from '../src/shared/settings';
+import { saveSettings, SETTINGS_STORAGE_KEY } from '../src/shared/storage';
 import { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT } from '../src/shared/types';
 
 describe('sanitizeSettings', () => {
@@ -120,5 +121,44 @@ describe('provider configuration & model helpers', () => {
     expect(isProviderCycleCandidate(urlOnly, 'opencode')).toBe(false);
     expect(isProviderCycleCandidate(tokenOnly, 'opencode')).toBe(false);
     expect(isProviderCycleCandidate(both, 'opencode')).toBe(true);
+  });
+
+  it('serializes concurrent saveSettings calls without losing disjoint field updates', async () => {
+    const store = new Map<string, unknown>([
+      [SETTINGS_STORAGE_KEY, { ...DEFAULT_SETTINGS }],
+    ]);
+    const prevBrowser = (globalThis as { browser?: unknown }).browser;
+
+    (globalThis as { browser?: unknown }).browser = {
+      storage: {
+        local: {
+          async get(key: string) {
+            await new Promise((r) => setTimeout(r, 15));
+            return store.has(key) ? { [key]: store.get(key) } : {};
+          },
+          async set(items: Record<string, unknown>) {
+            await new Promise((r) => setTimeout(r, 15));
+            for (const [k, v] of Object.entries(items)) {
+              store.set(k, v);
+            }
+          },
+        },
+      },
+    };
+
+    try {
+      await Promise.all([
+        saveSettings({ stealthMode: true }),
+        saveSettings({ geminiModel: 'gemini-4-hydrogen' }),
+        saveSettings({ provider: 'claude' }),
+      ]);
+
+      const finalSettings = sanitizeSettings(store.get(SETTINGS_STORAGE_KEY));
+      expect(finalSettings.stealthMode).toBe(true);
+      expect(finalSettings.geminiModel).toBe('gemini-4-hydrogen');
+      expect(finalSettings.provider).toBe('claude');
+    } finally {
+      (globalThis as { browser?: unknown }).browser = prevBrowser;
+    }
   });
 });

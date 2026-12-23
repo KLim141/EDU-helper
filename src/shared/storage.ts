@@ -5,18 +5,28 @@ export const SETTINGS_STORAGE_KEY = 'edu_helper_settings';
 export const WIDGETS_HIDDEN_STORAGE_KEY = 'edu_helper_widgets_hidden';
 const LEGACY_TRACE_STORAGE_KEY = 'providerTrace';
 
+let settingsWriteQueue: Promise<unknown> = Promise.resolve();
+
+function withSettingsWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = settingsWriteQueue.then(fn, fn);
+  settingsWriteQueue = run.catch(() => undefined);
+  return run;
+}
+
 export async function loadSettings(): Promise<ExtensionSettings> {
   const result = await browser.storage.local.get(SETTINGS_STORAGE_KEY);
   return sanitizeSettings(result[SETTINGS_STORAGE_KEY]);
 }
 
-export async function saveSettings(
+export function saveSettings(
   partial: Partial<ExtensionSettings>,
 ): Promise<ExtensionSettings> {
-  const current = await loadSettings();
-  const next = sanitizeSettings({ ...current, ...partial });
-  await browser.storage.local.set({ [SETTINGS_STORAGE_KEY]: next });
-  return next;
+  return withSettingsWriteLock(async () => {
+    const current = await loadSettings();
+    const next = sanitizeSettings({ ...current, ...partial });
+    await browser.storage.local.set({ [SETTINGS_STORAGE_KEY]: next });
+    return next;
+  });
 }
 
 export async function loadWidgetsHidden(): Promise<boolean> {

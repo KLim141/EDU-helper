@@ -124,4 +124,48 @@ describe('question history window', () => {
     expect(cleared).toBe(1);
     expect(await getHistoryForRequest(5)).toEqual([]);
   });
+
+  it('serializes concurrent appendHistoryTurn calls over async session storage without losing turns', async () => {
+    const store = new Map<string, unknown>();
+    const prevBrowser = (globalThis as { browser?: unknown }).browser;
+
+    (globalThis as { browser?: unknown }).browser = {
+      storage: {
+        session: {
+          async get(key: string) {
+            await new Promise((r) => setTimeout(r, 15));
+            return store.has(key) ? { [key]: store.get(key) } : {};
+          },
+          async set(items: Record<string, unknown>) {
+            await new Promise((r) => setTimeout(r, 15));
+            for (const [k, v] of Object.entries(items)) {
+              store.set(k, v);
+            }
+          },
+          async remove(key: string) {
+            await new Promise((r) => setTimeout(r, 10));
+            store.delete(key);
+          },
+        },
+      },
+    };
+
+    try {
+      await clearQuestionHistory();
+      await Promise.all([
+        appendHistoryTurn({ user: 'q1', assistant: 'a1' }, 5),
+        appendHistoryTurn({ user: 'q2', assistant: 'a2' }, 5),
+        appendHistoryTurn({ user: 'q3', assistant: 'a3' }, 5),
+      ]);
+
+      const turns = await getHistoryForRequest(5);
+      expect(turns).toEqual([
+        { user: 'q1', assistant: 'a1' },
+        { user: 'q2', assistant: 'a2' },
+        { user: 'q3', assistant: 'a3' },
+      ]);
+    } finally {
+      (globalThis as { browser?: unknown }).browser = prevBrowser;
+    }
+  });
 });
